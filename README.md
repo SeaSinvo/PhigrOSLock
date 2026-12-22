@@ -3,7 +3,7 @@
 > 基于 Phigros 视觉风格的 Windows 自定义登录界面
 > 作者：b 站 SeaSinvo
 
-PhigrOSLock 是一个非官方粉丝项目，尝试把 Phigros 第九章风格的界面复原为可交互的 HTML 页面，并通过 Windows 凭据提供程序与 CEF 全屏宿主接管 Windows 10 的登录画面。
+PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第九章风格的界面复原为可交互的 HTML 页面，并通过 Windows 凭据提供程序与 CEF 全屏宿主接管 Windows 10 的登录画面。
 
 > **实现方式说明：**
 > 本项目不修改 Windows 原生登录界面的文件或界面内容，也不替换系统自带的 LogonUI；自定义界面以独立全屏置顶窗口的形式覆盖在原生登录界面之上。登录验证仍由 Windows 原生凭据流程完成。
