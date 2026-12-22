@@ -9,20 +9,6 @@ PhigrOSLock 是一个非官方粉丝项目，尝试把 Phigros 第九章风格�
 > 本项目不修改 Windows 原生登录界面的文件或界面内容，也不替换系统自带的 LogonUI；自定义界面以独立全屏置顶窗口的形式覆盖在原生登录界面之上。登录验证仍由 Windows 原生凭据流程完成。
 > 本项目与 Phigros 官方及南京鸽游网络有限公司无关。游戏图片、字体及相关素材资源的版权归南京鸽游网络有限公司所有，请勿用于商业用途。
 
-## 效果预览
-
-
-
-![地图主界面](merged_ui/preview_map.png)
-
-
-
-![密码输入页](merged_ui/preview_password.png)
-
-
-
-![SaturnOS 开屏动画](merged_ui/preview_splash.png)
-
 ## 安装与卸载
 
 
@@ -109,9 +95,6 @@ PhigrOSLock/
 │  ├─ tools/
 │  │  ├─ pack_assets.py           # 打包贴图/动画资源为 resources.js
 │  │  └─ pack_bgm.py              # 打包背景音乐为 bgm_data.js
-│  ├─ preview_map.png
-│  ├─ preview_password.png
-│  ├─ preview_splash.png
 │  └─ README.md                   # 页面层详细说明
 ├─ native/
 │  ├─ credential-provider/        # Windows 凭据提供程序
