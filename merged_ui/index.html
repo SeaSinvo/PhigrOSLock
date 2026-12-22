@@ -1,0 +1,2486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RePhigrosC9</title>
+<style>
+    *{margin:0;padding:0;box-sizing:border-box}
+    html,body{height:100%;overflow:hidden}
+    body{
+        font-family:'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+        background-color:#000000;
+        color:#ffffff;
+        display:flex;
+        justify-content:center;
+        align-items:center;
+        padding:0;
+        position:relative;
+    }
+
+    #RPCN_stage{
+        position:absolute;
+        left:0; top:0;
+        background:#0b0d12;
+        overflow:hidden;
+        cursor: grab;
+    }
+    #RPCN_stage.dragging { cursor: grabbing; }
+
+    #RPCN_canvas{
+        position:absolute;
+        top:0;left:0;width:100%;height:100%;
+        display:block;
+        pointer-events:none;
+        z-index:2;
+    }
+
+    #RPCN_fxCanvas{
+        position:absolute;
+        top:0;left:0;width:100%;height:100%;
+        display:block;
+        pointer-events:none;
+        z-index:3;
+    }
+
+    /* 蓝幕：level28 BlueOverlayUI（sortingOrder 3），rgb(0,193,255) alpha 0.102，位于世界/粒子之上、暗角与返回按钮之下 */
+    #RPCN_blueOverlay{
+        position:absolute;
+        top:0;left:0;width:100%;height:100%;
+        pointer-events:none;
+        z-index:4;
+        background: rgb(0,193,255);
+        opacity: 0.102;
+    }
+
+    #RPCN_vignette{
+        position:absolute;
+        top:0;left:0;width:100%;height:100%;
+        pointer-events:none;
+        z-index:5;
+        opacity: 1;
+        background: radial-gradient(
+            circle at center,
+            transparent var(--v-spread),
+            rgba(0, 0, 0, var(--v-black)) 100%
+        );
+        -webkit-mask-image: radial-gradient(
+            circle at center,
+            transparent var(--v-spread),
+            black 100%
+        );
+        mask-image: radial-gradient(
+            circle at center,
+            transparent var(--v-spread),
+            black 100%
+        );
+        backdrop-filter: blur(var(--v-blur));
+        -webkit-backdrop-filter: blur(var(--v-blur));
+    }
+
+    #RPCN_backLayer{
+        position:absolute;
+        top:0;left:0;
+        width:280px;height:auto;
+        pointer-events:none;
+        display:none;
+        z-index:10;
+        transition: filter 0.1s;
+        -webkit-user-drag:none;
+        user-select:none;
+    }
+    #RPCN_backLayer.show{ display:block; }
+    #RPCN_backLayer.pressed{ filter: brightness(0.6); }
+
+
+    #RPCN_stage{ flex:0 0 auto; }
+    /* ===== merged_ui: password_ui styles ===== */
+
+    @font-face{
+        font-family:'CustomFont';
+        src:url('assets/SourceHanSansCN_SairaCondensed_Medium.ttf') format('truetype');
+    }
+    *{ margin:0; padding:0; box-sizing:border-box; }
+    html,body{
+        height:100%;
+        background:#000;
+        overflow:hidden;
+        -webkit-user-select:none; user-select:none;
+    }
+    #stage{
+        position:fixed; left:0; top:0;
+        transform-origin:0 0;
+        overflow:hidden;
+        background:transparent;
+        z-index:20;
+        pointer-events:none;
+    }
+    .abs{ position:absolute; }
+    img{ display:block; }
+    .cg{ opacity:0; }
+
+    /* ===== InputPassword root ===== */
+    #inputPassword{
+        opacity:0;
+        pointer-events:none;
+    }
+    #inputPassword.open{
+        pointer-events:auto;
+    }
+
+    /* ===== Background (2048x576, anchor 0.5/0.6, pivot bottom, scale 1.2) ===== */
+    #bg{ transform-origin:50% 100%; }
+    #bg img{ width:100%; height:100%; filter:url(#bgRedFilter); }
+
+    /* ===== Red error overlay ===== */
+    #redbg{
+        opacity:0;
+        pointer-events:none;
+        background:
+            radial-gradient(ellipse at 50% 45%, rgba(255,40,40,.35) 0%, rgba(180,0,0,.55) 55%, rgba(80,0,0,.75) 100%);
+        mix-blend-mode:screen;
+    }
+
+    /* ===== Header / Title ===== */
+    #titleImg{ transform-origin:50% 50%; pointer-events:none; }
+    #subtitle{
+        font-family:'CustomFont', sans-serif;
+        font-size:28px;
+        line-height:30px;
+        color:rgb(255,183,183);      /* 1, 0.7176, 0.7176, 1 */
+        text-align:center;
+        white-space:nowrap;
+        overflow:visible;
+        pointer-events:none;
+        text-shadow:0 0 6px rgba(255,0,0,.35);
+    }
+    #sideL,#sideR{ pointer-events:none; }
+
+    /* ===== Input row ===== */
+    #inputRow{ pointer-events:none; }
+    #inputPassword.open #inputRow{ pointer-events:auto; }
+    #lineL,#lineR,#field{ pointer-events:none; }
+
+    /* Field 使用 9-slice：左右各 67px 保留六边形半端，中间用 x=67 的列拉伸（Unity Image Sliced, border 67,0,67,0） */
+    #field .fieldL, #field .fieldM, #field .fieldR{
+        position:absolute; top:0; height:100%;
+        background-repeat:no-repeat;
+    }
+    #field .fieldL{
+        left:0; width:67px;
+        background-image:url('assets/Field.png');
+        background-size:134px 118px;
+        background-position:left top;
+    }
+    #field .fieldR{
+        right:0; width:67px;
+        background-image:url('assets/Field.png');
+        background-size:134px 118px;
+        background-position:right top;
+    }
+    #field .fieldM{
+        left:67px; right:67px;
+        background-image:url('assets/FieldMid.png');
+        background-size:100% 118px;
+    }
+    #fieldInput{
+        pointer-events:auto;
+    }
+    #passInput{
+        width:100%; height:100%;
+        background:transparent;
+        border:0; outline:none; padding:0; margin:0;
+        font-family:'CustomFont', sans-serif;
+        font-size:28px;
+        line-height:1;
+        color:#000;
+        text-align:center;
+        caret-color:#000;
+        -webkit-user-select:text; user-select:text;
+    }
+    #passInput::placeholder{
+        color:#000;
+        opacity:1;
+        font-family:'CustomFont', sans-serif;
+        font-size:28px;
+    }
+    #submit{
+        pointer-events:auto;
+        border:0; padding:0; background:transparent;
+        cursor:pointer;
+    }
+    #submit img{ width:100%; height:100%; }
+    /* Submit 的 Expander（150x150 的透明点击热区） */
+    #submit::after{
+        content:'';
+        position:absolute;
+        left:50%; top:50%;
+        width:150px; height:150px;
+        transform:translate(-50%,-50%);
+    }
+    #submit:active img{ filter:brightness(.75); }
+
+    /* ===== 红色叠加层（原版 BlueOverlayUI 下的 Blue/Red 两个全屏 Image，不透明度 0.6） ===== */
+    #redOverlay{
+        left:0; top:0; width:100%; height:100%;
+        /* 数据：BlueOverlayUI/BlueOverlay 的 Image(1480) 颜色值 (0.7569,1,0.102) 是偏黄绿的（原图按字节解出），
+         * 但该节点在游戏里属于红色分支（Anim/Red 与 RedBG 同组 1s Fade 曲线，最终 alpha 0.6），
+         * 用户观察也是一个“偏红的叠加层”。按画面观感取红色。 */
+        background:rgb(193, 40, 30);
+        opacity:0.16;
+        pointer-events:none;
+        transition:opacity 0.25s linear;
+    }
+    /* ===== DetailsBGCanvas（与密码面板分离，位于其后；第九章收集品/详情页共用） ===== */
+    #screenLayer{ }
+    #detailsBg{
+        opacity:0;
+        pointer-events:none;
+    }
+    #detailsBlur{
+        left:0; top:0; width:100%; height:100%;
+        /* 原版是 TranslucentImage（对背后 C9 场景的模糊截图），不是纯黑。
+         * 当前没有 C9 世界画面，用深青色模糊渐变近似（具体内容取不到）。 */
+        /* 半透明：透出下方地图界面（合并版专用，比原版更透明一点） */
+        background: radial-gradient(ellipse at 50% 40%, rgba(34,48,58,.80) 0%, rgba(16,26,34,.80) 55%, rgba(5,8,12,.80) 100%);
+    }
+    /* BlackOverlay（白色三角网格）与 Triangle1（黑色三角）的 RectMask2D：
+     * 遮罩高度 1080、padding.y 曲线 790->-260（上下成对），|790| 时只露出中间约 1/4~1/3 高的一条；
+     * 用 mask-image 让可见条带的边缘在约 1/8 屏高处柔和淡出（用户描述）。 */
+    #detailsGrid, #detailsTri{
+        left:0; top:0; width:100%; height:100%;
+        transform-origin:50% 50%;
+        -webkit-mask-image: linear-gradient(to bottom,
+            rgba(0,0,0,0) 0%, rgba(0,0,0,0) var(--mTop,0%),
+            rgba(0,0,0,1) calc(var(--mTop,0%) + 6%), rgba(0,0,0,1) calc(100% - var(--mBot,0%) - 6%),
+            rgba(0,0,0,0) calc(100% - var(--mBot,0%)));
+        mask-image: linear-gradient(to bottom,
+            rgba(0,0,0,0) 0%, rgba(0,0,0,0) var(--mTop,0%),
+            rgba(0,0,0,1) calc(var(--mTop,0%) + 6%), rgba(0,0,0,1) calc(100% - var(--mBot,0%) - 6%),
+            rgba(0,0,0,0) calc(100% - var(--mBot,0%)));
+    }
+    #detailsGridImg{
+        position:absolute; left:50%; top:50%;
+        width:1393px; height:1400px;
+        margin-left:-696.5px; margin-top:-700px;
+        /* BlackOverlay 的网格 Sprite 本身是白色，最终颜色由 Image 的 m_Color 曲线染色。
+         * 曲线终点 (r 0.5, g 1, b 0, a 0.4) 在深色模糊背景上是偏黄的；用户在游戏内观察到
+         * “网格颜色黑色似乎才是正确的”，所以这里按用户观察把网格做成黑色暗色细线。 */
+        filter:brightness(0) opacity(0.45);
+    }
+    #detailsTriBox{
+        position:absolute; left:50%; top:50%;
+        width:1393px; height:1400px;
+        margin-left:-696.5px; margin-top:-700px;
+    }
+    /* Triangle1 的 Image：Sprite 1393x1400，实际纹理 1393x1146 贴在 sprite 顶部（textureRect y=254.076），
+       所以这里把 PNG 放在 1393x1400 盒子的顶部，而不是拉伸到 1400 */
+    #detailsTriImg{
+        position:absolute; left:0; top:0;
+        width:1393px; height:1146px;
+        filter:brightness(0);
+    }
+
+    /* ===== 简单提示（可删） ===== */
+    #hint{
+        position:fixed; left:14px; bottom:12px;
+        color:rgba(255,255,255,.45);
+        font:12px/1.4 Consolas, monospace;
+        pointer-events:none;
+        transition:opacity 1s ease;
+        z-index:10;
+    }
+
+    #stage.pw-open{ pointer-events:auto; }
+    #RPCN_backLayer{ z-index:30 !important; pointer-events:auto !important; cursor:pointer; }
+    #RPCN_blackout{
+        position:fixed; inset:0; background:#000; opacity:0;
+        pointer-events:none; z-index:50;
+        transition:opacity 1s linear;
+    }
+
+    #RPCN_topLayer{
+        position:fixed; left:0; top:0; width:100vw; height:100vh;
+        pointer-events:none;
+        z-index:30;
+    }
+    @keyframes pwBackShake{
+        0%{ transform:translate(0,0); }
+        20%{ transform:translate(-5px,3px) rotate(-1.2deg); }
+        40%{ transform:translate(4px,-4px) rotate(1deg); }
+        60%{ transform:translate(-4px,-2px) rotate(-0.8deg); }
+        80%{ transform:translate(3px,3px) rotate(0.6deg); }
+        100%{ transform:translate(0,0); }
+    }
+    #RPCN_backLayer.pw-shake{ animation:pwBackShake 0.16s linear infinite; }
+
+    #RPCN_err{
+        position:fixed; inset:0; z-index:400; display:none;
+        align-items:center; justify-content:center; text-align:center;
+        background:rgba(0,0,0,0.92); color:#a0a8b0; font-size:14px; line-height:1.8;
+        padding:40px; white-space:pre-line;
+    }
+    #RPCN_err.show{ display:flex; }
+
+    /* ===== SaturnOS 开屏动画（v34 融合：密码正确后在宿主窗口内接着播，盖住原生欢迎页；与 Shell 共用时间轴） ===== */
+    @font-face{
+        font-family:"SaturnHybridRegular";
+        src:url('assets/splash/font_regular.woff2') format("woff2");
+        font-weight:400; font-style:normal; font-display:block;
+    }
+    #RPCNS_root{
+        position:fixed; inset:0; z-index:60; background:#000; overflow:hidden; display:none;
+    }
+    #RPCNS_root.on{ display:block; }
+    #RPCNS_stage{
+        position:absolute; left:50%; top:50%; width:1920px; height:1080px;
+        margin-left:-960px; margin-top:-540px; transform-origin:50% 50%;
+        background:#000; overflow:hidden;
+    }
+    #RPCNS_launch{ position:absolute; inset:0; transform-origin:50% 50%; }
+    #RPCNS_logo{
+        position:absolute; left:960px; top:540px; width:581px; height:61px;
+        margin-left:-290.5px; margin-top:-30.5px; transform-origin:50% 50%;
+    }
+    #RPCNS_logo img{ display:block; width:581px; height:61px; }
+    #RPCNS_sideL,#RPCNS_sideR{
+        position:absolute; top:0; left:0; width:286px; height:433px; transform-origin:50% 50%;
+    }
+    #RPCNS_sideL img,#RPCNS_sideR img{ display:block; width:286px; height:433px; }
+    #RPCNS_powered{
+        position:absolute; left:810px; top:940px; width:300px; height:40px;
+        display:flex; align-items:center; justify-content:center;
+        font-family:"SaturnHybridRegular","Source Han Sans CN",sans-serif; font-size:27px; letter-spacing:0.5px;
+        color:#fff; white-space:nowrap;
+    }
+    #RPCNS_anim{ position:absolute; left:917px; top:1020px; width:85px; height:20px; opacity:0; }
+    #RPCNS_anim .rpcns-para{
+        position:absolute; top:0; width:12.5px; height:10px; background:#fff;
+        transform:skewX(-20deg); transform-origin:50% 50%;
+    }
+</style>
+</head>
+<body>
+
+<div id="RPCN_stage">
+    <canvas id="RPCN_canvas"></canvas>
+    <canvas id="RPCN_fxCanvas"></canvas>
+    <div id="RPCN_blueOverlay"></div>
+    <div id="RPCN_vignette"></div>
+</div>
+<!-- 顶层（完整视口）：放返回按钮。抖动时对它套与场景同一个滤镜，视口尺寸一致 → 位移场完全同步 -->
+<div id="RPCN_topLayer"><img id="RPCN_backLayer" alt="返回" /></div>
+
+<div id="RPCN_err"></div>
+<div id="RPCN_blackout"></div>
+
+<!-- ===== SaturnOS 开屏（v34：密码正确渐黑后在宿主窗口内接着播，盖住原生欢迎；与 Shell 共用时间轴） ===== -->
+<div id="RPCNS_root">
+  <div id="RPCNS_stage">
+    <div id="RPCNS_launch">
+      <img id="RPCNS_sideL" src="assets/splash/SaturnOSLaunchSide.png" alt="">
+      <img id="RPCNS_sideR" src="assets/splash/SaturnOSLaunchSide.png" alt="">
+      <div id="RPCNS_logo"><img id="RPCNS_logoImg" src="assets/splash/SaturnOSLaunchCenter.png" alt="SATURN Virtual OS"></div>
+      <div id="RPCNS_powered">Powered by PhigrOS</div>
+      <div id="RPCNS_anim">
+        <div class="rpcns-para" style="left:0"></div>
+        <div class="rpcns-para" style="left:15px"></div>
+        <div class="rpcns-para" style="left:30px"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== InputPassword（来自 password_ui/index.html） ===== -->
+<!-- 内联 SVG 滤镜：BG/Image 的 m_Color.r 曲线 + WrongPassword 的 OpticsCompensation FOV 近似 -->
+<svg width="0" height="0" style="position:absolute;left:-9999px;top:-9999px" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <filter id="bgRedFilter" color-interpolation-filters="sRGB">
+            <feColorMatrix id="bgRedMatrix" type="matrix"
+                values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" />
+        </filter>
+        <filter id="opticsFilter" color-interpolation-filters="sRGB" x="-15%" y="-15%" width="130%" height="130%">
+            <feImage id="opticsMap" href="data:image/png;base64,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" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map" />
+            <feDisplacementMap id="opticsDisp" in="SourceGraphic" in2="map" scale="0" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+        <filter id="detailsTintFilter" color-interpolation-filters="sRGB">
+            <feColorMatrix id="detailsTintMatrix" type="matrix"
+                values="0.5 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 0.4 0" />
+        </filter>
+    </defs>
+</svg>
+
+<div id="stage">
+  <div id="screenLayer" class="abs">
+
+    <!-- DetailsBGCanvas：第九章详情/收集品/密码界面共用的三角形背景层（独立于 InputPassword） -->
+    <div id="detailsBg" class="abs">
+        <div id="detailsBlur" class="abs"></div>
+        <div id="detailsTri" class="abs">
+            <div id="detailsTriBox" class="abs">
+                <img id="detailsTriImg" class="abs" src="assets/details_tri_mask.png" alt="">
+            </div>
+        </div>
+        <!-- InputPasswordBG：单独一层放在黑色三角之上、黑色网格之下（用户确认的层序） -->
+        <div id="bgUnderGrid" class="abs"><img id="bgUnderGridImg" src="assets/InputPasswordBG.png" alt=""></div>
+        <div id="detailsGrid" class="abs">
+            <img id="detailsGridImg" class="abs" src="assets/details_tri_grid.png" alt="">
+        </div>
+        <!-- 红色叠加层：黑色三角/网格之上、Access 标题与输入面板之下（BlueOverlayUI 的 Red 层） -->
+        <div id="redOverlay" class="abs"></div>
+    </div>
+
+    <div id="inputPassword" class="abs cg">
+
+        <!-- BG: 2048x576（保留在原位以便需改层序时对照；当前按游戏内观察把绿色网格放在它上面，
+             所以 BG 不在这里绘制，而是放到 detailsGrid 之下、detailsTri 之上：见 #bgUnderGrid） -->
+        <!-- <div id="bg" class="abs"><img src="assets/InputPasswordBG.png" alt=""></div> -->
+
+        <!-- RedBG -->
+        <div id="redbg" class="abs"></div>
+
+        <!-- Header -->
+        <div id="header" class="abs cg">
+            <div id="titleWrap" class="abs">
+                <img id="titleImg" class="abs" src="assets/InputPasswordTitle.png" alt="ACCESS DENIED">
+                <div id="subtitle" class="abs">访问被拒绝 需要通行密钥来继续</div>
+            </div>
+            <div id="side" class="abs">
+                <img id="sideL" class="abs" src="assets/InputPasswordSide.png" alt="">
+                <img id="sideR" class="abs" src="assets/InputPasswordSide.png" alt="">
+            </div>
+        </div>
+
+        <!-- Input row: HorizontalLayoutGroup (LLine / Field / RLine) -->
+        <div id="inputRow" class="abs cg">
+            <img id="lineL" class="abs" src="assets/Line.png" alt="">
+            <div id="field" class="abs">
+                <div class="fieldL"></div><div class="fieldM"></div><div class="fieldR"></div>
+
+                <div id="fieldInput" class="abs">
+                    <input id="passInput" type="text" lang="en" inputmode="latin" autocapitalize="off" autocorrect="off" placeholder="PASSCODE..." autocomplete="off" spellcheck="false" />
+                </div>
+
+                <button id="submit" class="abs" type="button" aria-label="Submit">
+                    <img src="assets/InputPasswordSubmit.png" alt="">
+                </button>
+            </div>
+            <img id="lineR" class="abs" src="assets/Line.png" alt="">
+        </div>
+
+    </div>
+  </div>
+</div>
+
+<audio id="audioOpen" src="assets/open_password.wav" preload="auto"></audio>
+<audio id="audioWrong" src="assets/wrong_password.wav" preload="auto"></audio>
+<audio id="audioCorrect" src="assets/correct_password.wav" preload="auto"></audio>
+<audio id="audioTap" src="assets/Tap3.wav" preload="auto"></audio>
+
+
+<!-- 贴图由 assets/resources.js 提供（tools/pack_assets.py 从 assets/ 打包成 data URI，双击 file:// 即可运行） -->
+<!-- bgm_data.js（15.5MB）不再同步加载：改为首屏显示后由底部 BGM IIFE 异步注入，避免拖慢锁屏首屏 -->
+<script src="assets/resources.js"></script>
+<script src="assets/anim_details.js"></script>
+<script src="assets/anim_open.js"></script>
+<script>
+(function(){
+    'use strict';
+
+    /* ===================== 资源（assets/resources.js → window.RPCN_ASSETS） ===================== */
+    var ASSETS = window.RPCN_ASSETS || {};
+    var errEl = document.getElementById('RPCN_err');
+    function fail(msg){
+        errEl.textContent = msg; errEl.classList.add('show');
+    }
+
+    var stage = document.getElementById('RPCN_stage');
+    var canvas = document.getElementById('RPCN_canvas');
+    /* 锁屏宿主的低配渲染模式（软件光栅，无 GPU）：CP 拉起宿主时 URL 固定带 ?lite=1。
+       - WebGL 画布 / 粒子画布 / 7680×4320 世界贴图都按 0.5 倍分辨率渲染，再由 CSS 拉满（软件光栅按像素算力 → 约 4 倍提速）；
+       - 关掉 WebGL 抗锯齿（MSAA 在 SwiftShader 里等于成倍 fragment 开销）；
+       - 主循环节流：粒子 ≈30fps，鱼眼全屏着色器只在需要时（视差移动 / 填充漂移）重绘（移动 ≤15fps、静止 ≈4fps），空闲不再每帧烧 CPU；
+       - 暗角改用 256² 预烘焙位图（CSS 径向渐变是逐帧逐像素算的）、去掉无用的 mask。 */
+    var LITE = /[?&]lite=1/.test(location.search);
+    var LITE_RES = LITE ? 0.5 : 1;      // WebGL / fx 画布分辨率倍率
+    var LITE_WORLD = 1;                 // 世界贴图保持 7680×4320 原分辨率（只上传一次；降到 0.5 后 SwiftShader 采样/ mipmap 异常，画面糊成一团，勿动）
+    var glCtxOpts = { antialias: !LITE, alpha: false, premultipliedAlpha: false };
+    var gl = canvas.getContext('webgl2', glCtxOpts)
+          || canvas.getContext('webgl', glCtxOpts);
+    if (!gl) { alert('您的浏览器不支持 WebGL'); return; }
+    var isGL2 = (typeof WebGL2RenderingContext !== 'undefined') && (gl instanceof WebGL2RenderingContext);
+
+    // 大世界层（4× 大小：穹顶底图 + 完美三角网格，一次性绘制）
+    var worldCanvas = document.createElement('canvas');
+    var WORLD_W = 7680, WORLD_H = 4320;   // 4 × (1920×1080) 逻辑世界（逻辑坐标恒定，贴图可按 LITE_WORLD 降采样）
+    worldCanvas.width = Math.round(WORLD_W * LITE_WORLD); worldCanvas.height = Math.round(WORLD_H * LITE_WORLD);
+    var worldCtx = worldCanvas.getContext('2d');
+
+    var vignetteEl = document.getElementById('RPCN_vignette');
+    var backLayer = document.getElementById('RPCN_backLayer');
+
+    var stageW = 0, stageH = 0, cssW = 0, cssH = 0, dpr = 1;
+    var bgImage = null;
+    var imgCollectionLocked = null;
+    var imgTriangle = null;
+    var imgUser = null;
+    var imgUserInjected = null;   /* 锁屏宿主注入的真实 Windows 账户头像（data URI 解码后的 Image），优先于占位图 user.png */
+    var imgBorder = null;
+    var fxCanvas = document.getElementById('RPCN_fxCanvas');
+    var fxCtx = fxCanvas.getContext('2d');
+
+    // 固定参数（与 20261027-22.43.html 一致）
+    var vals = {
+        fisheye: 0.06,
+        triCount: 28.0,
+        stroke: 2.0,
+        blur: 20,
+        black: 0.4,
+        spread: 50
+    };
+
+    var DEFAULT_ZOOM = 1.0;
+    var OVERVIEW_ZOOM = 0.25;
+    var INIT_CAM_X = 3840, INIT_CAM_Y = 1080;   // 初始生成位置
+
+    /* 收藏品锁定六边形 CollectionLocked.png（509×456）与三角网格的对位参数：
+       网格 rows = 28 → 行高 rowH = 4320/28 = 154.2857
+       等边三角形边长 s = rowH·2/√3 = 178.153 → 六边形宽 2s = 356.306、高 2·rowH = 308.571
+       贴图实测（alpha>200 的核心六边形）：x 25..483（宽 459，中心 254）、y 26..429（高 404，中心 227.5） */
+    var HEX_SPRITE = { w: 509, h: 456, x0: 25, x1: 483, y0: 26, y1: 429 };
+
+    // 交互状态
+    var isBackPressed = false;
+    var isDragging = false;
+    var isMouseDown = false;
+    var pressedRegion = null;
+    var dragStartX = 0;
+    var dragStartY = 0;
+
+    // 用于 Back 图片的像素检测
+    var backCanvas = document.createElement('canvas');
+    var backCtx = backCanvas.getContext('2d');
+    var backPixels = null;
+
+    /* ===================== 舞台尺寸 ===================== */
+    function RPCN_layoutStage(){
+        // 不再限制 16:9 / 不再留黑边：舞台直接铺满窗口
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        cssW = Math.max(1, Math.floor(vw)); cssH = Math.max(1, Math.floor(vh));
+        stage.style.width = cssW + 'px';
+        stage.style.height = cssH + 'px';
+
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(1, Math.floor(cssW * dpr * LITE_RES));
+        canvas.height = Math.max(1, Math.floor(cssH * dpr * LITE_RES));
+        stageW = canvas.width;
+        stageH = canvas.height;
+        fxCanvas.width = stageW;
+        fxCanvas.height = stageH;
+        gl.viewport(0, 0, stageW, stageH);
+
+        needWorldUpdate = true;
+        RPCN_requestRender();
+    }
+    window.addEventListener('resize', RPCN_layoutStage);
+
+    /* ===================== 相机 ===================== */
+    var cam = { zoom: DEFAULT_ZOOM, x: INIT_CAM_X, y: INIT_CAM_Y, isOverview: false };
+    var savedCam = { x: cam.x, y: cam.y };
+    /* 鼠标视差（v4.9）：拖拽与 zoom 已禁用，仅保留跟随鼠标的整体小幅偏移。
+       鼠标归一化位置 (-1..1) → 目标偏移；相机平滑跟随；鼠标停住则保持当前偏移；移出舞台回到居中。 */
+    var PARALLAX_MAX = 28;                        // 最大偏移（逻辑像素，1920 宽下约 1.5%，幅度很小）
+    var baseCam = { x: INIT_CAM_X, y: INIT_CAM_Y };
+    var parTarget = { x: 0, y: 0 };
+    var parOffset = { x: 0, y: 0 };
+    function applyParallax(dt){
+        var k = dt > 0 ? Math.min(1, dt * 5.0) : 0;   // 平滑跟随（约 0.2s 到位），保持当前偏移不自动回中
+        parOffset.x += (parTarget.x - parOffset.x) * k;
+        parOffset.y += (parTarget.y - parOffset.y) * k;
+        // 场景随鼠标同向轻微移动：鼠标右移 → 画面略向右；鼠标下移 → 画面略向下
+        cam.x = baseCam.x - parOffset.x * PARALLAX_MAX;
+        cam.y = baseCam.y - parOffset.y * PARALLAX_MAX;
+        cam.zoom = DEFAULT_ZOOM;
+    }
+
+    // zoom=1 时可视逻辑尺寸固定为 1920×1080（世界的 1/4）
+    function viewLogical(){
+        var w = 1920 / cam.zoom;
+        // 高度按舞台实际宽高比换算，保证世界等比显示、不拉伸
+        return { w: w, h: w * cssH / cssW };
+    }
+    function clampCam(){
+        var v = viewLogical();
+        cam.x = Math.max(v.w / 2, Math.min(WORLD_W - v.w / 2, cam.x));
+        cam.y = Math.max(v.h / 2, Math.min(WORLD_H - v.h / 2, cam.y));
+    }
+    function resetCamera(){
+        cam.zoom = DEFAULT_ZOOM;
+        baseCam.x = INIT_CAM_X; baseCam.y = INIT_CAM_Y;
+        parTarget.x = 0; parTarget.y = 0;
+        parOffset.x = 0; parOffset.y = 0;
+        cam.x = INIT_CAM_X;
+        cam.y = INIT_CAM_Y;
+        savedCam.x = cam.x; savedCam.y = cam.y;
+        cam.isOverview = false;
+        RPCN_requestRender();
+    }
+
+    function setOverview(){
+        if (cam.isOverview) return;
+        cam.isOverview = true;
+        savedCam.x = cam.x; savedCam.y = cam.y;
+        animateCamera(WORLD_W / 2, WORLD_H / 2, OVERVIEW_ZOOM);
+    }
+    function restoreCamera(){
+        if (!cam.isOverview) return;
+        cam.isOverview = false;
+        animateCamera(savedCam.x, savedCam.y, DEFAULT_ZOOM);
+    }
+
+    var animFrame = null;
+    function animateCamera(targetX, targetY, targetZoom){
+        if (animFrame) cancelAnimationFrame(animFrame);
+        var startX = cam.x, startY = cam.y, startZoom = cam.zoom;
+        var startTime = performance.now();
+        var duration = 400;
+        function step(time){
+            var p = Math.min((time - startTime) / duration, 1);
+            var ease = 1 - Math.pow(1 - p, 4);
+            cam.x = startX + (targetX - startX) * ease;
+            cam.y = startY + (targetY - startY) * ease;
+            cam.zoom = startZoom + (targetZoom - startZoom) * ease;
+            clampCam();
+            RPCN_doRender();
+            if (p < 1) animFrame = requestAnimationFrame(step); else animFrame = null;
+        }
+        animFrame = requestAnimationFrame(step);
+    }
+
+    /* ===================== 暗角 ===================== */
+    function updateVignette(){
+        var spreadPct = 100 - vals.spread;
+        vignetteEl.style.setProperty('--v-spread', spreadPct + '%');
+        vignetteEl.style.setProperty('--v-black', vals.black);
+        vignetteEl.style.setProperty('--v-blur', vals.blur + 'px');
+    }
+    updateVignette();
+    /* LITE：暗角改成预烘焙位图 —— CSS radial-gradient + mask-image 在软件合成里每帧逐像素算，很贵；
+       烘焙成 320×180 位图后每帧只是一次位图拉伸（渐变的圆形按 16:9 画，和屏幕同比例） */
+    function liteBakeVignette(){
+        try {
+            var c = document.createElement('canvas'); c.width = 320; c.height = 180;
+            var x = c.getContext('2d');
+            var R = Math.sqrt(160 * 160 + 90 * 90);   // farthest-corner
+            var g = x.createRadialGradient(160, 90, 0, 160, 90, R);
+            var sp = Math.max(0, Math.min(100, vals.spread)) / 100;
+            var bk = Math.max(0, Math.min(1, vals.black));
+            g.addColorStop(0, 'rgba(0,0,0,0)');
+            g.addColorStop(sp, 'rgba(0,0,0,0)');
+            g.addColorStop(1, 'rgba(0,0,0,' + bk + ')');
+            x.fillStyle = g; x.fillRect(0, 0, 320, 180);
+            vignetteEl.style.background = 'none';
+            vignetteEl.style.backgroundImage = 'url(' + c.toDataURL('image/png') + ')';
+            vignetteEl.style.backgroundSize = '100% 100%';
+            vignetteEl.style.backgroundRepeat = 'no-repeat';
+            vignetteEl.style.maskImage = 'none';
+            vignetteEl.style.webkitMaskImage = 'none';
+        } catch (e) {}
+    }
+    if (LITE) liteBakeVignette();
+
+    var needWorldUpdate = true;
+    var renderRequested = false;
+    var glDirty = true;   // LITE：全屏着色器待重绘标记（由 tick 节流调用 RPCN_doRender）
+    function RPCN_requestRender(){
+        if (LITE){ glDirty = true; return; }   // LITE：不单独排 rAF，统一交给节流后的 tick
+        if (!renderRequested && !animFrame){
+            renderRequested = true;
+            requestAnimationFrame(RPCN_doRender);
+        }
+    }
+
+    /* ===================== WebGL：鱼眼变形 ===================== */
+    var glProg, glBuf, glU = {};
+    var glTexWorld;
+    var glHasWorld = false;
+
+    function initWebGL(){
+        var VS = 'attribute vec2 a_pos; void main(){ gl_Position = vec4(a_pos, 0.0, 1.0); }';
+        var FS = `
+            precision highp float;
+            uniform vec2 u_res;        // 画布物理像素
+            uniform vec2 u_worldRes;   // 世界贴图像素
+            uniform vec2 u_camPos;     // 相机中心（世界像素）
+            uniform vec2 u_viewSize;   // 可视区域（世界像素）
+            uniform float u_fisheye;
+            uniform float u_time;      // 秒（用于网格内部填充的噪声漂移呼吸）
+            uniform float u_gridDx;    // 网格水平相位（使 (3840,1080) 位于格点/六边形中心）
+            uniform vec2 u_hexC;       // CollectionLocked 六边形中心（世界像素）
+            uniform float u_hexR;      // 六边形外接圆半径（= side）
+            uniform sampler2D u_texWorld;
+            uniform sampler2D u_noise; // NoiseForDomeBG（256²，R 通道）
+
+            /* 网格内部填充：复刻地图 Background/Mosaic 的材质 BackedMosaic（shader Chapter9/BakedMosaic）
+               参数：_NoiseSpeed 0.05、_NoiseMoveDirection (0.5,0.5)、_Contrast 328.2、_Brightness 119.3、_Alpha 0.8、
+               噪声贴图 NoiseForDomeBG。
+               填充单元 = 与网格完全重合的等边三角形格子（each triangle cell 整体一个亮度），
+               每格取两处噪声 n1/n2 → v=clamp((n-0.5)·3.282+0.5+1.193, 0, 1)，
+               硬混合：v1≥0.5 时 1-2(1-v1)(1-v2)，否则 v1·v2；
+               采样坐标随时间沿 (+x,+y) 匀速漂移（画面上的亮斑从左上向右下移动）。 */
+            float mosaicFill(vec3 worldCell, float timeSec){
+                vec2 p = worldCell.xy / vec2(2600.0, 1500.0);
+                vec2 shift = vec2(-0.5, -0.5) * timeSec * 0.05;   // 采样减去位移 → 图案朝右下（+x,+y）漂移
+                float n1 = texture2D(u_noise, p + shift).x;
+                float n2 = texture2D(u_noise, p + shift + vec2(0.37, 0.21)).x;
+                float v1 = clamp((n1 - 0.5) * 3.282 + 0.5 + 1.193, 0.0, 1.0);
+                float v2 = clamp((n2 - 0.5) * 3.282 + 0.5 + 1.193, 0.0, 1.0);
+                return (v1 >= 0.5) ? (1.0 - 2.0 * (1.0 - v1) * (1.0 - v2)) : (v1 * v2);
+            }
+
+            void main(){
+                vec2 screenVisual = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
+
+                // 鱼眼变形
+                vec2 center = u_res * 0.5;
+                float minRes = min(u_res.x, u_res.y);
+                vec2 p = (screenVisual - center) / (minRes * 0.5);
+                float r2 = dot(p, p);
+                float factor = 1.0 - u_fisheye * r2;
+                vec2 p_fish = p * factor;
+                vec2 screenVisual_fish = center + p_fish * (minRes * 0.5);
+
+                // 采样世界贴图
+                vec2 viewTopLeft = u_camPos - u_viewSize * 0.5;
+                vec2 worldPos = viewTopLeft + (screenVisual_fish / u_res) * u_viewSize;
+                vec2 worldUV = clamp(worldPos / u_worldRes, 0.0, 1.0);
+                vec4 base = texture2D(u_texWorld, worldUV);
+
+                // ---- 网格内部填充（BackedMosaic）：位于网格线之下、CollectionLocked 六边形之下 ----
+                float rowH = u_worldRes.y / 28.0;
+                float s3 = 1.7320508;
+                float xx = worldPos.x - u_gridDx;
+                float dh = abs(mod(worldPos.y, rowH));
+                dh = min(dh, rowH - dh);
+                float per = 2.0 * rowH;
+                float vv1 = mod(worldPos.y - s3 * xx, per);
+                float d1 = min(vv1, per - vv1) * 0.5;
+                float vv2 = mod(worldPos.y + s3 * xx, per);
+                float d2 = min(vv2, per - vv2) * 0.5;
+                float dGrid = min(dh, min(d1, d2));
+                float lineMask = 1.0 - smoothstep(1.2, 3.2, dGrid);      // 网格线（半宽 2）保持在上层
+
+                vec2 hp = abs(worldPos - u_hexC);
+                float insideHex = step(hp.x, u_hexR) * step(hp.y, s3 * (u_hexR - hp.x));
+
+                // 三角形格子定位：三组直线族 a=(y-√3x')/(2rowH)、b=(y+√3x')/(2rowH)、c=y/rowH=a+b；格子 = (floor a, floor b, floor c)
+                float ca2 = (worldPos.y - s3 * xx) / per;
+                float cb2 = (worldPos.y + s3 * xx) / per;
+                float cc2 = ca2 + cb2;
+                float ia = floor(ca2), ib = floor(cb2), ic = floor(cc2);
+                float ga, gb;
+                if (abs(ic - (ia + ib)) < 0.5) { ga = ia + 0.3333333; gb = ib + 0.3333333; }   // 朝上的三角格
+                else                           { ga = ia + 0.6666667; gb = ib + 0.6666667; }   // 朝下的三角格
+                vec3 cellCenter = vec3((gb - ga) * rowH / s3 + u_gridDx, (ga + gb) * rowH, 0.0);
+
+                float fillVal = mosaicFill(cellCenter, u_time);
+                float fillW = 0.8 * (1.0 - insideHex) * (1.0 - lineMask);
+                vec3 outc = mix(base.rgb, vec3(fillVal), fillW);
+                gl_FragColor = vec4(outc, 1.0);
+            }`;
+        function compile(type, src){
+            var s = gl.createShader(type);
+            gl.shaderSource(s, src);
+            gl.compileShader(s);
+            if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+            return s;
+        }
+        glProg = gl.createProgram();
+        gl.attachShader(glProg, compile(gl.VERTEX_SHADER, VS));
+        gl.attachShader(glProg, compile(gl.FRAGMENT_SHADER, FS));
+        gl.linkProgram(glProg);
+        gl.useProgram(glProg);
+
+        glBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, glBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+        var aPos = gl.getAttribLocation(glProg, 'a_pos');
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+        glU = {
+            res: gl.getUniformLocation(glProg, 'u_res'),
+            worldRes: gl.getUniformLocation(glProg, 'u_worldRes'),
+            camPos: gl.getUniformLocation(glProg, 'u_camPos'),
+            viewSize: gl.getUniformLocation(glProg, 'u_viewSize'),
+            fisheye: gl.getUniformLocation(glProg, 'u_fisheye'),
+            time: gl.getUniformLocation(glProg, 'u_time'),
+            gridDx: gl.getUniformLocation(glProg, 'u_gridDx'),
+            hexC: gl.getUniformLocation(glProg, 'u_hexC'),
+            hexR: gl.getUniformLocation(glProg, 'u_hexR'),
+            texWorld: gl.getUniformLocation(glProg, 'u_texWorld'),
+            noise: gl.getUniformLocation(glProg, 'u_noise')
+        };
+
+        glTexWorld = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, glTexWorld);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    initWebGL();
+
+    // 噪声贴图（网格内部填充呼吸用；POT 256²，REPEAT 便于噪声坐标漂移）
+    var glTexNoise = null;
+    function initNoiseTexture(img){
+        glTexNoise = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, glTexNoise);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    }
+
+    /* ===================== 2D 世界绘制 ===================== */
+    // 网格几何：行高、三角形边长、六边形尺寸，以及把初始位置 (3840,1080) 对齐到网格六边形中心所需的水平平移 dx
+    function gridMetrics(){
+        var rowH = WORLD_H / vals.triCount;              // 154.2857
+        var side = rowH * 2 / Math.sqrt(3);              // 178.153
+        var vx = (INIT_CAM_Y / Math.sqrt(3)) % side;     // y=1080=7·rowH 落在水平线上，该线格点 x ≡ (y/√3) mod side
+        if (vx < 0) vx += side;
+        var n = Math.round((INIT_CAM_X - vx) / side);
+        var dx = INIT_CAM_X - (vx + n * side);           // ≈ +9.69
+        return { rowH: rowH, side: side, hexW: side * 2, hexH: rowH * 2, dx: dx };
+    }
+
+    function drawWorld(){
+        var ctx = worldCtx;
+        var w = WORLD_W, h = WORLD_H;
+        ctx.setTransform(LITE_WORLD, 0, 0, LITE_WORLD, 0, 0);   // 世界逻辑坐标 → 贴图像素（LITE 下贴图 0.5 倍）
+        ctx.clearRect(0, 0, w, h);
+        if (bgImage){
+            drawImageCover(ctx, bgImage, 0, 0, w, h);
+        } else {
+            ctx.fillStyle = '#0b0d12';
+            ctx.fillRect(0, 0, w, h);
+        }
+        var gm = gridMetrics();
+        ctx.save();
+        ctx.translate(gm.dx, 0);                         // 让 (3840,1080) 成为网格六边形中心
+        drawPerfectGrid(ctx, w, h, vals.triCount, 4.0, gm.dx);
+        ctx.restore();
+        // 中央六边形头像层：网格六边形本体作为蒙版，user.png 放大铺满，上面套镂空边框 collection_locked_border.png
+        if (imgUser && imgBorder) drawAvatarHex(ctx, gm);
+        else if (imgCollectionLocked) drawCollectionLocked(ctx, gm);
+    }
+
+    function hexPath(ctx, cx, cy, r){
+        for (var i = 0; i < 6; i++){
+            var a = Math.PI / 3 * i;
+            var px = cx + r * Math.cos(a), py = cy + r * Math.sin(a);
+            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+    }
+
+    function drawAvatarHex(ctx, gm){
+        var R = gm.side;
+        var hexH = 1.7320508 * R;
+        // user.png 等比放大 cover 铺满六边形包围盒，并以六边形为蒙版裁剪
+        ctx.save();
+        ctx.beginPath();
+        hexPath(ctx, INIT_CAM_X, INIT_CAM_Y, R);
+        ctx.clip();
+        var u = imgUser, uw = u.width, uh = u.height;
+        var sc = Math.max((2 * R) / uw, hexH / uh);
+        var dw = uw * sc, dh = uh * sc;
+        ctx.drawImage(u, INIT_CAM_X - dw / 2, INIT_CAM_Y - dh / 2, dw, dh);
+        ctx.restore();
+        // 镂空边框层：collection_locked_border.png 与 CollectionLocked.png 同尺寸同六边形位置
+        var S = HEX_SPRITE;
+        var sx = gm.hexW / (S.x1 - S.x0);
+        var sy = gm.hexH / (S.y1 - S.y0);
+        var cxs = (S.x0 + S.x1) / 2, cys = (S.y0 + S.y1) / 2;
+        ctx.drawImage(imgBorder,
+            INIT_CAM_X - cxs * sx, INIT_CAM_Y - cys * sy,
+            S.w * sx, S.h * sy);
+    }
+
+    // 把 CollectionLocked.png 的六边形本体（贴图内实测范围）非等比映射到网格六边形：宽 2s、高 2·rowH
+    function drawCollectionLocked(ctx, gm){
+        var S = HEX_SPRITE;
+        var sx = gm.hexW / (S.x1 - S.x0);
+        var sy = gm.hexH / (S.y1 - S.y0);
+        var cxs = (S.x0 + S.x1) / 2, cys = (S.y0 + S.y1) / 2;
+        ctx.drawImage(imgCollectionLocked,
+            INIT_CAM_X - cxs * sx, INIT_CAM_Y - cys * sy,
+            S.w * sx, S.h * sy);
+    }
+
+    function drawImageCover(ctx, img, dx, dy, dw, dh){
+        var imgW = img.width, imgH = img.height;
+        var imgAspect = imgW / imgH;
+        var targetAspect = dw / dh;
+        var sx = 0, sy = 0, sw = imgW, sh = imgH;
+        if (targetAspect > imgAspect){
+            sh = imgW / targetAspect;
+            sy = (imgH - sh) / 2;
+        } else {
+            sw = imgH * targetAspect;
+            sx = (imgW - sw) / 2;
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+    }
+
+    // 完美等边三角网格（与 20261027-22.43.html 一致：rows = triCount，白色线宽 4）；dx = 网格水平相位（ctx 已先 translate(dx,0)）
+    function drawPerfectGrid(ctx, w, h, rows, lineWidth, dx){
+        dx = dx || 0;
+        var rowHeight = h / rows;
+        var sqrt3 = 1.7320508;
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = lineWidth;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        for (var i = 0; i <= rows; i++){
+            ctx.beginPath();
+            ctx.moveTo(-dx, i * rowHeight);
+            ctx.lineTo(w, i * rowHeight);
+            ctx.stroke();
+        }
+
+        // 左斜线：y = c + √3·x
+        var minC = -(w + dx) * sqrt3;
+        var maxC = h + w * sqrt3;
+        var startC = Math.floor(minC / (2 * rowHeight)) * (2 * rowHeight);
+        for (var c = startC; c <= maxC; c += 2 * rowHeight){
+            ctx.beginPath();
+            ctx.moveTo(-dx, c - sqrt3 * dx);
+            ctx.lineTo(w, c + sqrt3 * w);
+            ctx.stroke();
+        }
+
+        // 右斜线：y = c - √3·x
+        var minC2 = -sqrt3 * dx - h - 2 * rowHeight;
+        var maxC2 = h + w * sqrt3 + sqrt3 * dx + 2 * rowHeight;
+        var startC2 = Math.floor(minC2 / (2 * rowHeight)) * (2 * rowHeight);
+        for (var c2 = startC2; c2 <= maxC2; c2 += 2 * rowHeight){
+            ctx.beginPath();
+            ctx.moveTo(-dx, c2 + sqrt3 * dx);
+            ctx.lineTo(w, c2 - sqrt3 * w);
+            ctx.stroke();
+        }
+    }
+
+    /* ===================== 最终合成渲染 ===================== */
+    function RPCN_doRender(){
+        renderRequested = false;
+
+        // boot() 里图片解码完成前（bgImage 为空）不要提前画世界/传纹理：否则会白画一遍+重复上传 7680×4320 纹理
+        if (needWorldUpdate && bgImage){
+            drawWorld();
+            gl.bindTexture(gl.TEXTURE_2D, glTexWorld);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, worldCanvas);
+            if (isGL2 && !LITE){
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+                gl.generateMipmap(gl.TEXTURE_2D);
+            } else {
+                // LITE：不做 mipmap（省掉 7680×4320 生成 mip 的一次性大开销；SwiftShader 下 mip LOD 还会选得过糊）
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            }
+            glHasWorld = true;
+            needWorldUpdate = false;
+        }
+
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        if (glHasWorld){
+            gl.useProgram(glProg);
+            gl.uniform2f(glU.res, stageW, stageH);
+            gl.uniform2f(glU.worldRes, WORLD_W, WORLD_H);
+            gl.uniform2f(glU.camPos, cam.x, cam.y);
+            var v = viewLogical();
+            gl.uniform2f(glU.viewSize, v.w, v.h);
+            gl.uniform1f(glU.fisheye, vals.fisheye);
+            if (glTexNoise){
+                var gmNow = gridMetrics();
+                gl.uniform1f(glU.time, fillTime());
+                gl.uniform1f(glU.gridDx, gmNow.dx);
+                gl.uniform2f(glU.hexC, INIT_CAM_X, INIT_CAM_Y);
+                gl.uniform1f(glU.hexR, gmNow.side);
+                gl.activeTexture(gl.TEXTURE1);
+                gl.bindTexture(gl.TEXTURE_2D, glTexNoise);
+                gl.uniform1i(glU.noise, 1);
+            }
+
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, glTexWorld);
+            gl.uniform1i(glU.texWorld, 0);
+            gl.drawArrays(gl.TRIANGLES, 0, 6);
+        }
+    }
+
+    /* ===================== 动态层：左右移动的三角粒子 ===================== */
+    /* 来自 level28 ParticleSystem(L) / ParticleSystem(R)，材质 M_Particle（TriangleRound，α0.3137）：
+       rateOverTime 3/s · startLifetime 5–45s · startSpeed 1.8 世界单位/s · startSize 0.6 世界单位
+       Shape Rectangle(18) angle 25° scale 25×39.3(L)/40.62(R) rot ±90°
+       Size over Lifetime 0.6–1.5 · Color over Lifetime a: 0→1(5%)→1(80%)→0 · gravity 0
+       L 发射器在左（相对锚点 x=−28.54）向右水平喷，R 在右（x=+28.94）向左水平喷；1 世界单位 = 108 逻辑像素 */
+    var PX = 108;
+    var PARTICLE_ANCHOR = { x: 3840, y: 2160 };   // 世界中心（竖直方向覆盖整个世界，任意视野都有粒子）
+    function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+    var parts = [];
+    function buildParticles(){
+        var emitters = [
+            { x: -28.54, dir: +1, sy: 39.3,  seed: 20261 },   // ParticleSystem(L) rot +90° → 向右飘
+            { x: +28.94, dir: -1, sy: 40.62, seed: 90211 }    // ParticleSystem(R) rot −90° → 向左飘
+        ];
+        parts = [];
+        emitters.forEach(function(em){
+            var rnd = mulberry32(em.seed);
+            var N = Math.round(3.0 * 25 * 2.2);
+            for (var i = 0; i < N; i++){
+                var life = 5 + rnd() * 40;
+                var age = rnd() * life;
+                // 粒子严格水平移动：生成后 y 不再变化（无纵向分量）
+                var spd = 1.8;
+                var vx = em.dir * spd * PX;
+                var vy = 0;
+                var x0 = PARTICLE_ANCHOR.x + (em.x + (rnd() - 0.5) * 25) * PX;
+                var y0 = PARTICLE_ANCHOR.y - ((rnd() - 0.5) * em.sy) * PX;
+                var size = 0.6 * (0.6 + rnd() * 0.9) * PX;   // startSize 0.6 × SizeOverLife 0.6–1.5
+                parts.push({ life: life, age: age, x: x0 + vx * age, y: y0 + vy * age, x0: x0, y0: y0, vx: vx, vy: vy, size: size });
+            }
+        });
+    }
+    function drawParticles(dt){
+        if (!fxCtx) return;
+        var px = fxCanvas.width / Math.max(1, cssW);   // 每 CSS 像素对应的粒子画布像素（= dpr * LITE_RES）
+        fxCtx.setTransform(1, 0, 0, 1, 0, 0);
+        fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+        if (!imgTriangle || !parts.length) return;
+        // 逻辑世界 → CSS 像素：CSS 宽对应可视逻辑宽 1920/zoom
+        var scale = cssW * cam.zoom / 1920;
+        var s = scale * px;
+        fxCtx.setTransform(s, 0, 0, s, px * (cssW / 2 - cam.x * scale), px * (cssH / 2 - cam.y * scale));
+        var v = viewLogical();
+        fxCtx.globalCompositeOperation = 'lighter';
+        for (var i = 0; i < parts.length; i++){
+            var p = parts[i];
+            p.age += dt;
+            if (p.age >= p.life){ p.age = 0; p.x = p.x0; p.y = p.y0; }
+            else { p.x += p.vx * dt; p.y += p.vy * dt; }
+            if (p.x < cam.x - v.w / 2 - 120 || p.x > cam.x + v.w / 2 + 120 || p.y < cam.y - v.h / 2 - 120 || p.y > cam.y + v.h / 2 + 120) continue;
+            var t = p.age / p.life;
+            var grad = t < 0.05 ? t / 0.05 : (t > 0.8 ? (1 - t) / 0.2 : 1);
+            if (!LITE){
+                fxCtx.globalAlpha = 0.3137 * grad;
+                // 游戏里材质有 Bloom 后处理，这里用轻微白色外发光近似柔光边缘
+                fxCtx.shadowColor = 'rgba(190,225,255,0.85)';
+                fxCtx.shadowBlur = p.size * 0.35;
+                fxCtx.drawImage(imgTriangle, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+            } else {
+                // LITE（软件光栅）：shadowBlur 很贵，改成“底层放大一圈低透明三角 + 顶层三角”的廉价柔光
+                fxCtx.shadowBlur = 0;
+                fxCtx.globalAlpha = 0.12 * grad;
+                fxCtx.drawImage(imgTriangle, p.x - p.size * 0.72, p.y - p.size * 0.72, p.size * 1.44, p.size * 1.44);
+                fxCtx.globalAlpha = 0.3137 * grad;
+                fxCtx.drawImage(imgTriangle, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+            }
+        }
+        fxCtx.shadowBlur = 0;
+        fxCtx.shadowColor = 'transparent';
+        fxCtx.globalAlpha = 1;
+        fxCtx.globalCompositeOperation = 'source-over';
+    }
+    var lastFrameT = 0;
+    var liteLastFxT = 0, liteLastGlT = 0, liteLastCamX = 0, liteLastCamY = 0;
+    var LITE_FX_MS = 33;         // 粒子/视差节拍 ≈30fps
+    var LITE_GL_MOVE_MS = 66;    // 视差移动 / 显式请求时全屏着色器的重绘上限 ≈15fps
+    var LITE_GL_IDLE_MS = 260;   // 静止时只为“填充漂移”刷新，≈4fps
+    /* 网格内部填充呼吸时间：默认真实时间（噪声以 0.05×0.5 的慢速漂移）；调试可用 ?fillT=秒 冻结 */
+    var fillStart = performance.now();
+    var FILL_FIXED = null;
+    (function(){
+        var m = /[?&]fillT=([0-9.]+)/.exec(location.search);
+        if (m) FILL_FIXED = parseFloat(m[1]);
+    })();
+    function fillTime(){
+        if (FILL_FIXED !== null) return FILL_FIXED;
+        return (performance.now() - fillStart) / 1000;
+    }
+    function tick(now){
+        requestAnimationFrame(tick);
+        if (!LITE){
+            var dt0 = (lastFrameT && now > lastFrameT) ? Math.min(0.05, (now - lastFrameT) / 1000) : 0;
+            lastFrameT = now;
+            applyParallax(dt0);
+            drawParticles(dt0);
+            RPCN_doRender();          // 世界贴图只在 needWorldUpdate 时重绘/上传，其余帧只重画全屏四边形
+            return;
+        }
+        /* ---- LITE（锁屏宿主软件渲染）：节流主循环 ---- */
+        if (liteLastFxT && now - liteLastFxT < LITE_FX_MS) return;
+        var dt = liteLastFxT && now > liteLastFxT ? Math.min(0.1, (now - liteLastFxT) / 1000) : 0;
+        liteLastFxT = now;
+        applyParallax(dt);
+        drawParticles(dt);
+        var moved = Math.abs(cam.x - liteLastCamX) > 0.05 || Math.abs(cam.y - liteLastCamY) > 0.05;
+        var sinceGl = now - liteLastGlT;
+        if ((glDirty || moved) && (!liteLastGlT || sinceGl >= LITE_GL_MOVE_MS)){
+            RPCN_doRender(); liteLastGlT = now; liteLastCamX = cam.x; liteLastCamY = cam.y; glDirty = false;
+        } else if (!liteLastGlT || sinceGl >= LITE_GL_IDLE_MS){
+            RPCN_doRender(); liteLastGlT = now; liteLastCamX = cam.x; liteLastCamY = cam.y; glDirty = false;
+        }
+    }
+
+    /* ===================== Back 按钮命中检测（按像素 alpha） ===================== */
+    function isBackHit(x, y){
+        if (!backLayer.classList.contains('show') || !backPixels) return false;
+        var r = backLayer.getBoundingClientRect();
+        var sr = stage.getBoundingClientRect();
+        var ox = r.left - sr.left, oy = r.top - sr.top;
+        var rx = x - ox, ry = y - oy;
+        if (rx < 0 || rx >= r.width || ry < 0 || ry >= r.height) return false;
+        var px = Math.floor(rx / r.width * backCanvas.width);
+        var py = Math.floor(ry / r.height * backCanvas.height);
+        if (px < 0 || px >= backCanvas.width || py < 0 || py >= backCanvas.height) return false;
+        var index = (py * backCanvas.width + px) * 4;
+        return backPixels[index + 3] > 10;
+    }
+
+    /* ===================== Login 事件预留：中央六边形（CollectionLocked）命中检测 ===================== */
+    function isLoginHit(x, y){
+        var scale = cssW * cam.zoom / 1920;
+        var wx = cam.x + (x - cssW / 2) / scale;
+        var wy = cam.y + (y - cssH / 2) / scale;
+        var gm = gridMetrics();
+        var dx = Math.abs(wx - INIT_CAM_X), dy = Math.abs(wy - INIT_CAM_Y);
+        return dx <= gm.side && dy <= 1.7320508 * (gm.side - dx);
+    }
+
+    /* ===================== 交互：仅保留返回 / Login 点击 + 鼠标视差（拖拽与 zoom 已禁用） ===================== */
+    function onStageMouseDown(e){
+        var rect = stage.getBoundingClientRect();
+        var mouseX = e.clientX - rect.left;
+        var mouseY = e.clientY - rect.top;
+
+        isMouseDown = true;
+        pressedRegion = null;
+        isBackPressed = false;
+
+        if (isBackHit(mouseX, mouseY)){
+            isBackPressed = true;
+            backLayer.classList.add('pressed');
+            pressedRegion = 'back';
+        } else if (isLoginHit(mouseX, mouseY)) {
+            pressedRegion = 'login';
+        } else {
+            pressedRegion = 'bg';
+        }
+    }
+    stage.addEventListener('mousedown', onStageMouseDown);
+    // 返回按钮已移出舞台，单独挂同一个 mousedown 处理
+    if (backLayer) backLayer.addEventListener('mousedown', onStageMouseDown);
+
+    // 鼠标视差：只记录归一化坐标，不拖拽、不改相机基准位置
+    // 监听挂在 window 上，密码界面覆盖在上层时也能继续驱动视差
+    window.addEventListener('mousemove', function(e){
+        var r = stage.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        var nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+        var ny = ((e.clientY - r.top) / r.height) * 2 - 1;
+        parTarget.x = Math.max(-1, Math.min(1, nx));
+        parTarget.y = Math.max(-1, Math.min(1, ny));
+    });
+    // 鼠标离开页面 → 平滑回正
+    document.documentElement.addEventListener('mouseleave', function(){ parTarget.x = 0; parTarget.y = 0; });
+    window.addEventListener('blur', function(){ parTarget.x = 0; parTarget.y = 0; });
+
+    window.addEventListener('mouseup', function(e){
+        if (!isMouseDown) return;
+        isMouseDown = false;
+        var rect = stage.getBoundingClientRect();
+        var mouseX = e.clientX - rect.left;
+        var mouseY = e.clientY - rect.top;
+        if (isBackPressed){
+            isBackPressed = false;
+            backLayer.classList.remove('pressed');
+            if (isBackHit(mouseX, mouseY)){
+                if (window.RPCN_handleBackClick) window.RPCN_handleBackClick();
+                else {
+                    console.log('[Event] Back_To_the_Menu');
+                    window.dispatchEvent(new CustomEvent('Back_To_the_Menu'));
+                }
+            }
+        }
+        if (pressedRegion === 'login' && isLoginHit(mouseX, mouseY)){
+            console.log('[Event] Login');
+            window.dispatchEvent(new CustomEvent('Login'));
+        }
+        pressedRegion = null;
+    });
+
+    // 滚轮缩放（总览）功能已禁用
+    stage.addEventListener('wheel', function(e){
+        e.preventDefault();
+    }, { passive: false });
+
+    /* ===================== 资源加载（相对路径 assets → resources.js） ===================== */
+    function loadDataUri(src){
+        return new Promise(function(resolve, reject){
+            var img = new Image();
+            img.onload = function(){ resolve(img); };
+            img.onerror = function(){ reject(new Error('图片解码失败')); };
+            img.src = src;
+        });
+    }
+
+    function boot(){
+        if (!ASSETS.bg || !ASSETS.back){
+            fail('缺少 assets/resources.js 或其中资源不完整。\n请在 chapter9_bg 目录执行：python tools/pack_assets.py');
+            return;
+        }
+        Promise.all([
+            loadDataUri(ASSETS.bg),
+            loadDataUri(ASSETS.back),
+            ASSETS.collectionLocked ? loadDataUri(ASSETS.collectionLocked) : Promise.resolve(null),
+            ASSETS.triangle ? loadDataUri(ASSETS.triangle) : Promise.resolve(null),
+            ASSETS.noise ? loadDataUri(ASSETS.noise) : Promise.resolve(null),
+            ASSETS.user ? loadDataUri(ASSETS.user) : Promise.resolve(null),
+            ASSETS.collectionBorder ? loadDataUri(ASSETS.collectionBorder) : Promise.resolve(null)
+        ]).then(function(arr){
+            bgImage = arr[0];
+            var backImg = arr[1];
+            imgCollectionLocked = arr[2];
+            imgTriangle = arr[3];
+            imgUser = imgUserInjected || arr[5];
+            imgBorder = arr[6];
+            if (arr[4]) initNoiseTexture(arr[4]);
+            buildParticles();
+
+            // 左上角「← 返回」按钮
+            backLayer.src = ASSETS.back;
+            backLayer.classList.add('show');
+            backCanvas.width = backImg.width; backCanvas.height = backImg.height;
+            backCtx.drawImage(backImg, 0, 0);
+            backPixels = backCtx.getImageData(0, 0, backCanvas.width, backCanvas.height).data;
+
+            needWorldUpdate = true;
+            RPCN_requestRender();
+        }).catch(function(err){
+            fail('资源加载失败：' + (err && err.message ? err.message : err));
+        });
+    }
+
+    // 锁屏宿主注入的真实 Windows 账户头像（data URI）：替换中央六边形里的占位图并重绘世界画布。
+    // 宿主每次拉起页面（每次锁屏/开机）以及解锁后恢复时都会重新读取当前用户的账户头像再调用这里，头像改了自动跟着变。
+    window.RPCN_setUserPicture = function(uri){
+        if (!uri) return;
+        loadDataUri(uri).then(function(img){
+            imgUserInjected = img;
+            imgUser = img;
+            needWorldUpdate = true;
+            RPCN_requestRender();
+            console.log('[Event] UserPictureUpdated ' + img.width + 'x' + img.height);
+        }).catch(function(err){
+            console.log('[userpic] load failed: ' + (err && err.message ? err.message : err));
+        });
+    };
+    // 控制台调试：RPCN_CAM（实时相机对象） / RPCN_camInfo()（格式化输出）
+    window.RPCN_CAM = cam;
+    window.RPCN_camInfo = function(){
+        var v = viewLogical();
+        return '相机中心 (' + cam.x.toFixed(2) + ', ' + cam.y.toFixed(2) + ')  zoom=' + cam.zoom.toFixed(3) +
+               '  可视逻辑区域 ' + v.w.toFixed(0) + '×' + v.h.toFixed(0) + '  isOverview=' + cam.isOverview;
+    };
+    // 控制台跳转：RPCN_jump(x, y[, zoom[, noClamp]])；noClamp=true 时无视边界夹紧强制居中到该点
+    window.RPCN_jump = function(x, y, zoom, noClamp){
+        baseCam.x = x; baseCam.y = y;
+        if (typeof zoom === 'number' && zoom > 0) cam.zoom = zoom;
+        cam.x = x; cam.y = y;
+        cam.isOverview = false;
+        if (animFrame){ cancelAnimationFrame(animFrame); animFrame = null; }
+        if (!noClamp) clampCam();
+        RPCN_doRender();
+        return RPCN_camInfo();
+    };
+
+    RPCN_layoutStage();
+    resetCamera();
+    boot();
+    requestAnimationFrame(tick);
+})();
+</script>
+<script>
+(function(){
+    'use strict';
+
+    /* ================= 常量 ================= */
+    var REF_W = 1920, REF_H = 1080, MATCH = 0.6;   // CanvasScaler: ScaleWithScreenSize, 1920x1080, match 0.6
+    var OPEN = window.PASSWORD_ANIM_OPEN || null;
+    var DUR = OPEN ? OPEN.duration : 2.3333333;    // InputPasswordOpen clip: stopTime 2.333333
+    var DETAILS = window.PASSWORD_ANIM_DETAILS || null;
+    var DDUR = DETAILS ? DETAILS.duration : 1.3;   // DetailsBGCanvasOpen clip: stopTime 1.3
+    var Q = location.search;
+    var INSTANT = /[?&]instant=1/.test(Q);
+    var FREEZE_OPEN_T = (function(){ var m = /[?&]t=([-0-9.]+)/.exec(Q); return m ? parseFloat(m[1]) : null; })();
+    var FORCE_WRONG_T = (function(){ var m = /[?&]wrongT=([-0-9.]+)/.exec(Q); return m ? parseFloat(m[1]) : null; })();
+    var OPTICS_TEST = (function(){ var m = /[?&]opticsTest=([-0-9.]+)/.exec(Q); return m ? parseFloat(m[1]) : null; })();
+    var PLACEHOLDER_DEFAULT = 'PASSCODE...';
+    var PLACEHOLDER_WRONG = 'TRY AGAIN';
+    var WRONG_DELAY = 0.1;          // OnWrongPassword: 先播错误音，再 SimpleDelay(0.1s) 执行 b__4
+    var PLACEHOLDER_RESET_DELAY = 2.0; // b__4 用 SimpleDelay(2.0s) 调 b__5 恢复 "PASSCODE..."
+
+    /* Submit 把输入交给 C9SecretAssetBundleProvider.SetPassword 作为 AES 口令；
+       官方第九章公开解密结果为下面这句（社区验证），存档里的 chapter9SecretPassword 也保存它。
+       若某个改版密码不同，改这里即可。 */
+    var DEMO_SECRET = 'Backward, go backward, turn back to the antemundane realm, go back to the -';
+
+    /* TweenInfo 1394 (RedBG Image Fade, 1.0s) 的 AnimationCurve 关键帧
+       [time, value, inSlope, outSlope, weightedMode, inWeight, outWeight] */
+    var RED_FADE_KEYS = [
+        [0, 0, 1.0098320245742798, 1.0098320245742798, 2, 0, 0.34907251596450806],
+        [1, 1, 0.0017919159727171063, 0.0017919159727171063, 1, 1, 0]
+    ];
+    /* Chapter9InputPasswordControl.wrongPasswordOpticsCurve（0..1，1.0s） */
+    var OPTICS_KEYS = [
+        [0, 0, 297.050048828125, 297.050048828125, 3, 0, 0.0016863406635820866],
+        [1, 1, 0.00181258050724864, 0.00181258050724864, 3, 1, 0]
+    ];
+
+    var stage = document.getElementById('stage');
+    var els = {
+        stage: stage,
+        screenLayer: document.getElementById('screenLayer'),
+        detailsBg: document.getElementById('detailsBg'),
+        detailsBlur: document.getElementById('detailsBlur'),
+        detailsGrid: document.getElementById('detailsGrid'),
+        detailsGridImg: document.getElementById('detailsGridImg'),
+        detailsTri: document.getElementById('detailsTri'),
+        detailsTriBox: document.getElementById('detailsTriBox'),
+        detailsTriImg: document.getElementById('detailsTriImg'),
+        detailsTintMatrix: document.getElementById('detailsTintMatrix'),
+        bgUnderGrid: document.getElementById('bgUnderGrid'),
+        bgUnderGridImg: document.getElementById('bgUnderGridImg'),
+        root: document.getElementById('inputPassword'),
+        bg: document.getElementById('bg'),
+        redbg: document.getElementById('redbg'),
+        header: document.getElementById('header'),
+        titleWrap: document.getElementById('titleWrap'),
+        titleImg: document.getElementById('titleImg'),
+        subtitle: document.getElementById('subtitle'),
+        side: document.getElementById('side'),
+        sideL: document.getElementById('sideL'),
+        sideR: document.getElementById('sideR'),
+        inputRow: document.getElementById('inputRow'),
+        lineL: document.getElementById('lineL'),
+        lineR: document.getElementById('lineR'),
+        field: document.getElementById('field'),
+        fieldInput: document.getElementById('fieldInput'),
+        passInput: document.getElementById('passInput'),
+        submit: document.getElementById('submit'),
+        hint: document.getElementById('hint'),
+        bgMatrix: document.getElementById('bgRedMatrix'),
+        opticsDisp: document.getElementById('opticsDisp')
+    };
+
+    /* ================= 音频：循环 BGM 已移交背景层（RPCN_Audio），这里只保留密码界面 SFX ================= */
+    var audio = {
+        open: document.getElementById('audioOpen'),     // 输入密码音效
+        wrong: document.getElementById('audioWrong'),   // 密码错误
+        correct: document.getElementById('audioCorrect'), // 密码正确
+        exit: document.getElementById('audioTap')       // 退出按钮 Tap3.wav
+    };
+    var audioBlocked = false, pendingOpenSound = false;
+
+    function playSfx(a, kind){
+        /* 宿主模式把音效播放结果写到 console（宿主日志里是 [console] [sfx] ...），用来确认声音组件是否真的在出声 */
+        var tag = kind || (a === audio.wrong ? 'wrong' : a === audio.correct ? 'correct' : a === audio.exit ? 'exit' : a === audio.open ? 'open' : 'sfx');
+        try {
+            a.currentTime = 0;
+            var p = a.play();
+            if (p && p.then){
+                p.then(function(){ if (kind === 'open') pendingOpenSound = false; if (window.PhigrHost) console.log('[sfx] ok ' + tag); },
+                       function(err){ audioBlocked = true; if (window.PhigrHost) console.log('[sfx] FAIL ' + tag + ' ' + (err && (err.name + ' ' + err.message))); });
+            } else if (kind === 'open'){ pendingOpenSound = false; }
+        } catch(e){ audioBlocked = true; if (window.PhigrHost) console.log('[sfx] EXC ' + tag + ' ' + e); }
+    }
+    function unlockAudio(){
+        if (!audioBlocked) return;
+        audioBlocked = false;
+        if (pendingOpenSound){ pendingOpenSound = false; playSfx(audio.open); }
+    }
+    window.addEventListener('pointerdown', unlockAudio, true);
+    window.addEventListener('keydown', unlockAudio, true);
+
+    /* ================= Unity RectTransform 布局模拟 ================= */
+    function computeRect(parent, sp){
+        var ax1 = sp.amin[0], ay1 = sp.amin[1];
+        var ax2 = sp.amax[0], ay2 = sp.amax[1];
+        var px = sp.pivot[0], py = sp.pivot[1];
+        var dx = sp.pos[0], dy = sp.pos[1];
+        var sw = sp.size[0], sh = sp.size[1];
+        var left, top, w, h;
+        if (ax1 === ax2){
+            w = sw;
+            left = parent.x + ax1 * parent.w + dx - px * sw;
+        } else {
+            w = (ax2 - ax1) * parent.w + sw;
+            left = parent.x + ax1 * parent.w - sw * px + dx;
+        }
+        if (ay1 === ay2){
+            h = sh;
+            top = parent.y + parent.h - ay1 * parent.h - dy - (1 - py) * sh;
+        } else {
+            h = (ay2 - ay1) * parent.h + sh;
+            top = parent.y + parent.h - ay2 * parent.h - sh * (1 - py) - dy;
+        }
+        return { x:left, y:top, w:w, h:h, px:px, py:py };
+    }
+    function applyRect(el, r, parent, scale){
+        el.style.left = (r.x - parent.x) + 'px';
+        el.style.top = (r.y - parent.y) + 'px';
+        el.style.width = r.w + 'px';
+        el.style.height = r.h + 'px';
+        el.style.transformOrigin = (r.px * 100) + '% ' + ((1 - r.py) * 100) + '%';
+        if (scale){
+            el.style.transform = 'scale(' + scale[0] + ',' + scale[1] + ')';
+        }
+    }
+
+    var layoutInfo = {};
+
+    function layout(){
+        var sw = window.innerWidth, sh = window.innerHeight;
+        var logW = Math.log(sw / REF_W) / Math.LN2;
+        var logH = Math.log(sh / REF_H) / Math.LN2;
+        var s = Math.pow(2, logW * (1 - MATCH) + logH * MATCH);
+
+        stage.style.transform = 'scale(' + s + ')';
+        var W = sw / s, H = sh / s;
+        stage.style.width = W + 'px';
+        stage.style.height = H + 'px';
+
+        var stageRect = { x:0, y:0, w:W, h:H };
+
+        /* screenLayer：全屏，承载 DetailsBGCanvas + InputPassword；光学滤镜作用于这一层 */
+        var rScreen = { x:0, y:0, w:W, h:H };
+        applyRect(els.screenLayer, rScreen, stageRect);
+
+        /* DetailsBGCanvas 有独立的 CanvasScaler：ReferenceResolution 1390x781.875，
+         * ScreenMatchMode = Shrink（scaleFactor = max(sw/1390, sh/781.875)）。
+         * 这里把它作为一个独立缩放的坐标系嵌在主 stage 里（位于 InputPassword 下层）。 */
+        var sDet = Math.max(sw / 1390, sh / 781.875);
+        var kDet = sDet / s;
+        var dW = sw / sDet, dH = sh / sDet;
+        els.detailsBg.style.left = '0px';
+        els.detailsBg.style.top = '0px';
+        els.detailsBg.style.width = dW + 'px';
+        els.detailsBg.style.height = dH + 'px';
+        els.detailsBg.style.transformOrigin = '0 0';
+        els.detailsBg.style.transform = 'scale(' + kDet + ')';
+
+        /* InputPassword：全屏拉伸 */
+        var rRoot = computeRect(stageRect, { amin:[0,0], amax:[1,1], pivot:[.5,.5], pos:[0,0], size:[0,0] });
+        applyRect(els.root, rRoot, stageRect);
+
+        /* BG：anchor(0.5,0.6) pivot(0.5,0) size(2048,576) scale 1.2
+         * 现在绘制在 detailsBg 坐标系内的 #bgUnderGrid。坐标换算：
+         * InputPassword 参考系 px ÷ kDet = detailsBg 坐标系 px；尺寸同样 ÷ kDet。
+         * 注意 applyRect 会写入 transform:scale(...)，而 #bgUnderGrid 的尺寸要按“展开”动画动态改
+         * top/height，两者不能同时用 scale 1.2 覆盖，所以 1.2 直接乘进尺寸里、不设 transform scale，
+         * 由 setOpenState 里的 top/height 展开逻辑使用同一份尺寸。 */
+        var rBg = computeRect(rRoot, { amin:[.5,.6], amax:[.5,.6], pivot:[.5,0], pos:[0,0], size:[2048,576] });
+        // 宽度乘了 1.2 倍，左边界要按放大后的宽度重新居中（原来直接用未放大的 left，导致贴左、只向右溢出）
+        var bgFullW = rBg.w * 1.2 / kDet, bgFullH = rBg.h * 1.2 / kDet;
+        var bgCenterX = rBg.x + rBg.w / 2;
+        var bgBaseX = (bgCenterX - (rBg.w * 1.2) / 2) / kDet, bgBaseY = rBg.y / kDet;
+        els.bgUnderGrid.style.left = bgBaseX + 'px';
+        els.bgUnderGrid.style.top = bgBaseY + 'px';
+        els.bgUnderGrid.style.width = bgFullW + 'px';
+        els.bgUnderGrid.style.height = bgFullH + 'px';
+        els.bgUnderGrid.style.bottom = 'auto';
+        els.bgUnderGrid.style.transformOrigin = '50% 0%';
+        els.bgUnderGrid.style.transform = 'none';
+        els.bgUnderGridImg.style.width = '100%';
+        els.bgUnderGridImg.style.height = '100%';
+        layoutInfo.bgBaseY = bgBaseY;
+        layoutInfo.bgFullH = bgFullH;
+        layoutInfo.bgFullW = bgFullW;
+
+        /* RedBG：全屏，并向外多扩 25%，抖动（光学位移）时边缘也不会露出底下真色 */
+        applyRect(els.redbg, rRoot, rRoot);
+        var rbPadX = rRoot.w * 0.25, rbPadY = rRoot.h * 0.25;
+        els.redbg.style.left = (rRoot.x - rbPadX - rRoot.x) + 'px';
+        els.redbg.style.top = (rRoot.y - rbPadY - rRoot.y) + 'px';
+        els.redbg.style.width = (rRoot.w + rbPadX * 2) + 'px';
+        els.redbg.style.height = (rRoot.h + rbPadY * 2) + 'px';
+
+        /* Header：anchor(0.5,0.6) pos(0,17.5) size(100,100) */
+        var rHeader = computeRect(rRoot, { amin:[.5,.6], amax:[.5,.6], pivot:[.5,.5], pos:[0,17.5], size:[100,100] });
+        applyRect(els.header, rHeader, rRoot);
+
+        /* Title 容器：在 Header 中居中，size(100,100) */
+        var rTitleWrap = computeRect(rHeader, { amin:[.5,.5], amax:[.5,.5], pivot:[.5,.5], pos:[0,0], size:[100,100] });
+        applyRect(els.titleWrap, rTitleWrap, rHeader);
+
+        /* Title 图：pos(0,37) size(866,365) */
+        var rTitleImg = computeRect(rTitleWrap, { amin:[.5,.5], amax:[.5,.5], pivot:[.5,.5], pos:[0,37], size:[866,365] });
+        applyRect(els.titleImg, rTitleImg, rTitleWrap);
+
+        /* 副标题 Text：pivot(0.5,1) pos(0,-31) size(160,30) */
+        var rSub = computeRect(rTitleWrap, { amin:[.5,.5], amax:[.5,.5], pivot:[.5,1], pos:[0,-31], size:[160,30] });
+        applyRect(els.subtitle, rSub, rTitleWrap);
+        /* 原 Text 是 width=160 + UpperCenter + Overflow：文本应围绕 960 居中并允许溢出两侧，
+         * CSS 中 nowrap 的超宽文本会靠左溢出，因此用 translateX(-50%) 按文本真实宽度居中 */
+        els.subtitle.style.width = 'auto';
+        els.subtitle.style.left = (rSub.x + rSub.w / 2 - rTitleWrap.x) + 'px';
+        els.subtitle.style.transform = 'translateX(-50%)';
+
+        /* Side：在 Header 中居中 size(1035,100) */
+        var rSide = computeRect(rHeader, { amin:[.5,.5], amax:[.5,.5], pivot:[.5,.5], pos:[0,0], size:[1035,100] });
+        applyRect(els.side, rSide, rHeader);
+
+        /* Side L / R：298x449，pivot(1,0.5)，R 水平翻转 */
+        var rSideL = computeRect(rSide, { amin:[0,.5], amax:[0,.5], pivot:[1,.5], pos:[0,0], size:[298,449] });
+        applyRect(els.sideL, rSideL, rSide);
+        var rSideR = computeRect(rSide, { amin:[1,.5], amax:[1,.5], pivot:[1,.5], pos:[0,0], size:[298,449] });
+        applyRect(els.sideR, rSideR, rSide, [-1,1]);
+
+        /* Input 行：anchor (0,0.5)-(1,0.5) pos(0,-267) height 118 */
+        var rInput = computeRect(rRoot, { amin:[0,.5], amax:[1,.5], pivot:[.5,.5], pos:[0,-267], size:[0,118] });
+        applyRect(els.inputRow, rInput, rRoot);
+
+        /* Input 上的 HorizontalLayoutGroup（padding 0，spacing 0，MiddleCenter，控制宽高，不强制扩展宽度）
+         * LLine LayoutElement: minWidth=1, preferredWidth=1, flexibleWidth=1
+         * Field LayoutElement: minWidth=0, preferredWidth=1298, flexibleWidth=0
+         * RLine LayoutElement: minWidth=1, preferredWidth=1, flexibleWidth=1
+         * 1920 宽时多余 620，按 flexible 均分 -> LLine 311 / Field 1298 / RLine 311 */
+        var extra = rInput.w - 1300;
+        var lineW, fieldW;
+        if (extra >= 0){ lineW = 1 + extra / 2; fieldW = 1298; }
+        else { lineW = 1; fieldW = Math.max(0, 1298 + extra); }
+
+        var rLineL = { x: rInput.x, y: rInput.y, w: lineW, h: 118 };
+        var rField = { x: rInput.x + lineW, y: rInput.y, w: fieldW, h: 118 };
+        var rLineR = { x: rField.x + rField.w, y: rInput.y, w: lineW, h: 118 };
+        applyRect(els.lineL, rLineL, rInput);
+        applyRect(els.field, rField, rInput);
+        applyRect(els.lineR, rLineR, rInput);
+
+        /* InputField：Field 内全拉伸，sizeDelta(-320, 32) */
+        var rFieldInput = computeRect(rField, { amin:[0,0], amax:[1,1], pivot:[.5,.5], pos:[0,0], size:[-320,32] });
+        applyRect(els.fieldInput, rFieldInput, rField);
+
+        /* Submit：Field 内 anchor(1,0.5) pivot(1,0.5) pos(-31,0) size(70,60) */
+        var rSubmit = computeRect(rField, { amin:[1,.5], amax:[1,.5], pivot:[1,.5], pos:[-31,0], size:[70,60] });
+        applyRect(els.submit, rSubmit, rField);
+
+        layoutInfo = { W:W, H:H, scale:s, rRoot:rRoot, rHeader:rHeader, rInput:rInput, rSide:rSide, rField:rField, kDet:kDet,
+                       bgBaseY:bgBaseY, bgFullH:bgFullH, bgFullW:bgFullW };
+
+        if (openFrozen !== null) setOpenState(openFrozen);
+        if (FORCE_WRONG_T !== null) setWrongState(FORCE_WRONG_T);
+    }
+
+    /* ================= 曲线求值 ================= */
+    function clamp01(v){ return v < 0 ? 0 : (v > 1 ? 1 : v); }
+    function clamp(v, a, b){ return v < a ? a : (v > b ? b : v); }
+
+    /* StreamedClip 生成的曲线（关键帧 [t, value, outSlope, inSlope]；inSlope=Infinity 表示阶跃） */
+    function evalStreamedCurves(curves, name, t){
+        var keys = curves && curves[name];
+        if (!keys || !keys.length) return 0;
+        if (t <= keys[0][0]) return keys[0][1];
+        var last = keys[keys.length - 1];
+        if (t >= last[0]) return last[1];
+        for (var i = 0; i < keys.length - 1; i++){
+            var a = keys[i], b = keys[i + 1];
+            if (t >= a[0] && t < b[0]){
+                if (!isFinite(b[3])) return a[1];      // 阶跃（闪烁）
+                var dt = b[0] - a[0];
+                var h = (t - a[0]) / dt;
+                var h2 = h * h, h3 = h2 * h;
+                return (2*h3 - 3*h2 + 1) * a[1]
+                     + (h3 - 2*h2 + h) * dt * a[2]
+                     + (-2*h3 + 3*h2) * b[1]
+                     + (h3 - h2) * dt * b[3];
+            }
+        }
+        return last[1];
+    }
+    function evalStreamed(name, t){ return evalStreamedCurves(OPEN && OPEN.curves, name, t); }
+    function evalDetails(name, t){ return evalStreamedCurves(DETAILS && DETAILS.curves, name, t); }
+
+    /* Unity AnimationCurve（带 weightedMode 的贝塞尔段落） */
+    function evalWeighted(keys, t){
+        if (t <= keys[0][0]) return keys[0][1];
+        var last = keys[keys.length - 1];
+        if (t >= last[0]) return last[1];
+        for (var i = 0; i < keys.length - 1; i++){
+            var a = keys[i], b = keys[i + 1];
+            if (t >= a[0] && t <= b[0]){
+                var dt = b[0] - a[0];
+                var outX, outY, inX, inY;
+                if (a[4] & 2){ outX = a[0] + a[6]; outY = a[1] + a[3] * a[6]; }
+                else { outX = a[0] + dt / 3; outY = a[1] + a[3] * dt / 3; }
+                if (b[4] & 1){ inX = b[0] - b[5]; inY = b[1] - b[2] * b[5]; }
+                else { inX = b[0] - dt / 3; inY = b[1] - b[2] * dt / 3; }
+                var s = (t - a[0]) / (b[0] - a[0]);
+                for (var k = 0; k < 10; k++){
+                    var mt = 1 - s;
+                    var x = mt*mt*mt*a[0] + 3*mt*mt*s*outX + 3*mt*s*s*inX + s*s*s*b[0];
+                    var dx = 3*mt*mt*(outX - a[0]) + 6*mt*s*(inX - outX) + 3*s*s*(b[0] - inX);
+                    if (Math.abs(x - t) < 1e-6 || Math.abs(dx) < 1e-7) break;
+                    s -= (x - t) / dx;
+                    s = clamp(s, 0, 1);
+                }
+                var mt = 1 - s;
+                return mt*mt*mt*a[1] + 3*mt*mt*s*outY + 3*mt*s*s*inY + s*s*s*b[1];
+            }
+        }
+        return last[1];
+    }
+
+    /* ================= 开启动画（InputPasswordOpen，2.333s） ================= */
+    var openAnimId = null, openAnimStart = 0, openFrozen = null;
+
+    function setOpenState(t){
+        t = Math.max(0, t);
+        var rootA = clamp01(evalStreamed('rootAlpha', t));
+        var hdrA  = clamp01(evalStreamed('headerAlpha', t));
+        var inpA  = clamp01(evalStreamed('inputAlpha', t));
+        els.root.style.opacity = rootA;
+        els.header.style.opacity = hdrA;
+        els.inputRow.style.opacity = inpA;
+
+        var sx = evalStreamed('titleScaleX', t);
+        var sy = evalStreamed('titleScaleY', t);
+        els.titleImg.style.transform = 'scale(' + sx + ',' + sy + ')';
+
+        /* BG/Image m_Color.r : 0.1 -> 1 */
+        var r = clamp01(evalStreamed('bgImageColorR', t));
+        if (els.bgMatrix) els.bgMatrix.setAttribute('values',
+            r + ' 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0');
+
+        /* BG/Image 的 RectMask2D（InputPasswordOpen 中只有 padding，没有 scale）：
+         * 曲线值 0.417s 起：padW(top) 390→-400、padX(left) 400→0、padZ(right) 400→0、padY(bottom) 320→0。
+         * 用户观察：BG 是“从上往下展开”而不是放大。用 mask-image 让 BG 从顶部向下露出：
+         * 顶部透明区 = padW；底部再叠加屏幕底部 1/8 的渐隐。 */
+        var padW = evalStreamed('bgPadW', t);
+        var padX = evalStreamed('bgPadX', t);
+        var padY = evalStreamed('bgPadY', t);
+        var padZ = evalStreamed('bgPadZ', t);
+        var kDet = layoutInfo.kDet || 1;
+        var bgElemH = layoutInfo.bgFullH || (576 * 1.2);   /* 完整展开时 BG 在 detailsBg 坐标系里的高度（已含 1.2） */
+        var bgBaseY = layoutInfo.bgBaseY || 0;
+        /* BG/Image 的 RectMask2D：曲线 0.417s 起 padW(top)390→-400、padY(bottom)320→0。
+         * 用户说明：BG 是“从最上面往下展开”，并且最后留下来的渐隐带是 BG 自己的底部 1/8，
+         * 不是屏幕底部。所以：
+         *  - padW>0 时顶部透明带高度 = padW（自上而下推进的展开线）；
+         *  - padY 只在早期为正（320→0），这里忽略它导致的中部夹带，统一让 BG 从最上面往下拉；
+         *  - 底部恒留 BG 高度 1/8（72px）的渐隐带，动画结束后 BG 底边 = 屏幕中线附近渐隐。 */
+        /* 展开：BG 从最上面（顶部）向下露出。
+         * 顶部固定，下缘向下扩展：可见高度 revealH 从 0 → bgElemH。
+         * padW(top) 是顶部被遮住的部分（390 → 0，之后负值=全开）：
+         *   revealH = bgElemH - padW/kDet；padW≥bgElemH 时为 0（完全没露出）。 */
+        /* 展开：纯 mask-image（BG 元素几何完全不动，不看 scale）。
+         * 顶部遮住的高度 hidden = padW/kDet（390 → 0 → 负值=0）；
+         * mask 用绝对像素 + `mask-size: 100% 100%` 固定到元素高度，不会随动画缩放。
+         * 底部渐隐从 5/8 高度开始（fadeStart），到元素底边渐隐到完全透明。
+         * 关键：mask 的 px 值是相对元素自身（bgElemH），不含任何 scale，避免出现“拉长”。 */
+        var hidden = Math.max(0, padW) / kDet;
+        if (hidden > bgElemH) hidden = bgElemH;
+        if (!isFinite(hidden)) hidden = 0;
+        els.bgUnderGrid.style.top = bgBaseY + 'px';
+        els.bgUnderGrid.style.height = bgElemH + 'px';
+        /* 方向：BG 从最上面往下展开 —— 这意味着露出区域从顶部开始、随时间向下扩：
+         * 透明部分在底部，实心部分在顶部。
+         * 底部裁掉 hidden 高度（元素底部透明端点 = bgElemH - hidden），
+         * 底部 5/8 边界 fadeStart 是「实心→透明」的起点，但从上往下展开时，
+         * 露出的下缘 = bgElemH - hidden，让它在顶部到该位置保持实心，然后向下渐隐。 */
+        var visibleBottom = bgElemH - hidden;               /* 顶 -> 此位置是实心区下缘 */
+        var fadeBand = bgElemH * 3 / 8;                     /* 渐隐带长度（底部 3/8） */
+        var fadeStart = Math.min(visibleBottom, bgElemH * 5 / 8);
+        if (fadeStart > visibleBottom - 0.5) fadeStart = Math.max(0, visibleBottom - 0.5);
+        var bgMask = 'linear-gradient(to bottom, ' +
+            'rgba(0,0,0,1) 0px, ' +
+            'rgba(0,0,0,1) ' + fadeStart.toFixed(1) + 'px, ' +
+            'rgba(0,0,0,0) ' + visibleBottom.toFixed(1) + 'px, ' +
+            'rgba(0,0,0,0) ' + bgElemH.toFixed(1) + 'px)';
+        els.bgUnderGrid.style.maskImage = bgMask;
+        els.bgUnderGrid.style.webkitMaskImage = bgMask;
+        els.bgUnderGrid.style.maskSize = '100% 100%';
+        els.bgUnderGrid.style.webkitMaskSize = '100% 100%';
+        els.bgUnderGrid.style.maskRepeat = 'no-repeat';
+        els.bgUnderGrid.style.webkitMaskRepeat = 'no-repeat';
+        els.bgUnderGrid.style.clipPath = 'none';
+        els.bgUnderGrid.style.webkitClipPath = 'none';
+
+        /* 层序（用户确认）：InputPasswordBG 在绿色网格之下。rootAlpha 曲线为 0→1 阶跃；
+         * 保留原曲线时序，只让 BG 跟随 rootAlpha（=打开后立刻可见，在网格之下）。 */
+        els.bgUnderGrid.style.opacity = clamp01(evalStreamed('rootAlpha', t));
+
+        /* Side m_SizeDelta.x : 1535 -> 1035（保持居中，L/R 跟随） */
+        var sideW = evalStreamed('sideWidth', t);
+        var hdrW = layoutInfo.rHeader ? layoutInfo.rHeader.w : 100;
+        els.side.style.width = sideW + 'px';
+        els.side.style.left = ((hdrW - sideW) / 2) + 'px';
+        els.sideL.style.left = '-298px';
+        els.sideR.style.left = (sideW - 298) + 'px';
+
+        /* Header m_AnchoredPosition.y : -108.5 -> 17.5 */
+        var hy = evalStreamed('headerY', t);
+        if (layoutInfo.rHeader){
+            els.header.style.top = (layoutInfo.rHeader.y + (17.5 - hy)) + 'px';
+        }
+
+        /* Input m_AnchoredPosition.y : -431 -> -267 */
+        var iy = evalStreamed('inputY', t);
+        if (layoutInfo.rInput){
+            els.inputRow.style.top = (layoutInfo.rInput.y + (-267 - iy)) + 'px';
+        }
+    }
+
+    function cancelOpenAnim(){
+        if (openAnimId){ cancelAnimationFrame(openAnimId); openAnimId = null; }
+    }
+    function tickOpen(now){
+        if (!openAnimStart) openAnimStart = now;
+        var t = (now - openAnimStart) / 1000;
+        if (t >= DUR){ t = DUR; }
+        setOpenState(t);
+        if (t < DUR){
+            openAnimId = requestAnimationFrame(tickOpen);
+        } else {
+            openAnimId = null;
+            openFrozen = null;
+            setOpenState(DUR);
+            try { els.passInput.focus({ preventScroll:true }); } catch(e){ els.passInput.focus(); }
+        }
+    }
+    function startOpenAnim(){
+        cancelOpenAnim();
+        openAnimStart = 0;
+        openFrozen = null;
+        openAnimId = requestAnimationFrame(tickOpen);
+    }
+
+    /* ================= DetailsBGCanvas（与 InputPassword 分离的三角形背景层） ================= */
+    var detailsAnimId = null, detailsStart = 0, detailsFrozen = null;
+
+    function setDetailsState(t){
+        t = Math.max(0, t);
+        var sx = evalDetails('triScaleX', t), sy = evalDetails('triScaleY', t);
+        els.detailsTri.style.transform = 'scale(' + sx + ',' + sy + ')';
+        sx = evalDetails('gridScaleX', t); sy = evalDetails('gridScaleY', t);
+        els.detailsGrid.style.transform = 'scale(' + sx + ',' + sy + ')';
+
+        /* BG (TranslucentImage) 的 m_Color.a：0 -> 1 */
+        els.detailsBlur.style.opacity = clamp01(evalDetails('bgAlpha', t));
+
+        /* 两个 RectMask2D 的 padding.y 都是 790 -> -260。
+         * Unity 的 Vector4 padding 中 y 同时作用在 top/bottom（成对），所以 |790| 时只露出中间
+         * 约 1/4~1/3 屏高的一条，0 时全屏，负值等于不裁。
+         * 用户观察到：网格到达屏幕一半区域后会在约 1/8 屏高处渐变为完全透明，所以用 mask-image
+         * 让上下两侧各留出“1/8 屏高”的渐隐带，而不是硬 clip。 */
+        function applyMask(el, pad, isTri){
+            /* RectMask2D：BlackOverlay 的 padding.w 与 Triangle1 的 padding.y 都是 790 -> -260，
+             * Unity 里 y 同时是 top 与 bottom（成对），所以 |790| 时只露出中间一段，0 时全屏，
+             * 负值等于不裁（屏幕外溢出）。
+             * 用户观察：网格（黑色）覆盖到屏幕下半部分，过屏幕中线后约 1/8 屏高内渐隐为完全透明；
+             * 黑色三角在上半屏直到中线附近，同样 1/8 屏高渐隐。 */
+            var v = clamp01(1 - (2 * Math.max(0, pad)) / 1080);
+            var edge = (1 - v) * 50;                 /* 0..50%：上下各裁掉的百分比 */
+            if (isTri){
+                /* 黑色三角：从顶部到中线（50%）以上为实心，之后 1/8 屏高渐隐 */
+                var tBot = 50 - 12.5;
+                var grad2 = 'linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,1) ' + tBot.toFixed(2) + '%, rgba(0,0,0,0) 50%, rgba(0,0,0,0) 100%)';
+                el.style.webkitMaskImage = grad2;
+                el.style.maskImage = grad2;
+                return;
+            }
+            /* 网格：顶部从 edge+12.5 实心开始（早期 edge 大 = 只在中间条带），下半屏实心，
+             * 80% 之后进入底部 1/8 屏高的渐隐带直到完全透明 */
+            var gTopEnd = Math.min(50, Math.max(12.5, edge + 12.5));
+            var grad = 'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,1) ' + gTopEnd.toFixed(2) + '%, ' +
+                       'rgba(0,0,0,1) 80%, rgba(0,0,0,0) 100%)';
+            el.style.webkitMaskImage = grad;
+            el.style.maskImage = grad;
+        }
+        applyMask(els.detailsTri, evalDetails('triPadBottom', t), true);
+        applyMask(els.detailsGrid, evalDetails('gridPadTop', t), false);
+
+        /* BlackOverlay/Image 的 m_Color.r/g/a 曲线是 (r 0→0.5, g 0.2→1, a 0→0.4)，
+         * 用户观察：最终网格“颜色黑色才是正确的”，所以这里不再用颜色矩阵把它染黄，
+         * 而是把网格作为暗色/黑色细线叠加（opacity 仍跟 a 曲线走，让网格出现时刻与曲线一致）。 */
+        var a = clamp01(evalDetails('gridColorA', t));
+        els.detailsGridImg.style.opacity = (0.45 * a / 0.4).toFixed(3);
+        /* 红色叠加层：随 BG alpha 一起出现（Open 的 0.3s 后渐显） */
+        var ro = document.getElementById('redOverlay');
+        if (ro){ ro.style.opacity = (0.16 * clamp01(evalDetails('bgAlpha', t))).toFixed(3); }
+    }
+    function cancelDetailsAnim(){
+        if (detailsAnimId){ cancelAnimationFrame(detailsAnimId); detailsAnimId = null; }
+        detailsFrozen = null;
+    }
+    function tickDetails(now){
+        if (!detailsStart) detailsStart = now;
+        var t = (now - detailsStart) / 1000;
+        if (t >= DDUR){ t = DDUR; }
+        setDetailsState(t);
+        if (t < DDUR){ detailsAnimId = requestAnimationFrame(tickDetails); }
+        else { detailsAnimId = null; setDetailsState(DDUR); }
+    }
+    function startDetailsAnim(){
+        cancelDetailsAnim();
+        detailsStart = 0;
+        els.detailsBg.style.transition = 'none';
+        els.detailsBg.style.opacity = '1';
+        var ro = document.getElementById('redOverlay');
+        if (ro){ ro.style.transition = 'none'; ro.style.opacity = '0'; }
+        detailsAnimId = requestAnimationFrame(tickDetails);
+    }
+    function showDetailsAt(t){
+        cancelDetailsAnim();
+        detailsFrozen = t;
+        els.detailsBg.style.transition = 'none';
+        els.detailsBg.style.opacity = '1';
+        var ro = document.getElementById('redOverlay');
+        if (ro){ ro.style.transition = 'none'; ro.style.opacity = (t >= 0.8 ? '0.16' : '0'); }
+        setDetailsState(t);
+    }
+
+    /* 错误密码的光学抖动作用在整屏：密码界面 #stage 与背景地图 #RPCN_stage 同时套同一个滤镜，
+       两者都是铺满窗口的固定层，畸变坐标一致 → 地图、Back 按钮、密码界面一起抖动 */
+    function pwSetOpticsFilter(on){
+        var bgStage = document.getElementById('RPCN_stage');
+        var topLayer = document.getElementById('RPCN_topLayer');
+        /* 锁屏宿主（CEF 软件渲染）：SVG feDisplacementMap 整屏位移一帧要好几秒 → 不启用滤镜，
+           错误反馈改由 setWrongState 里按原 fov 曲线驱动的整屏缩放脉冲+红幕完成 */
+        if (window.PhigrHost){
+            if (els.stage) els.stage.style.filter = 'none';
+            if (bgStage) bgStage.style.filter = 'none';
+            if (topLayer) topLayer.style.filter = 'none';
+            if (els.root) els.root.style.filter = 'none';
+            if (els.screenLayer) els.screenLayer.style.filter = 'none';
+            return;
+        }
+        var f = on ? 'url(#opticsFilter)' : 'none';
+        if (els.stage) els.stage.style.filter = f;
+        if (bgStage) bgStage.style.filter = f;
+        // 返回按钮的整屏顶层容器也套同一个滤镜：和地图/密码层同一位移场，跟着场景一起抖、不消失
+        var topLayer = document.getElementById('RPCN_topLayer');
+        if (topLayer) topLayer.style.filter = f;
+        if (els.root) els.root.style.filter = 'none';
+        if (els.screenLayer) els.screenLayer.style.filter = 'none';
+        // 滤镜在画面边缘采样越界会变透明露出本色：抖动期间把页面底色垫成红色，露出来的也是红幕
+        document.body.style.backgroundColor = on ? '#8e1414' : '#000000';
+    }
+
+    /* 锁屏宿主（CEF 软件渲染）的错误脉冲：以屏幕中心为原点，把三个整屏层整体放大，不露任何边缘/接缝。
+       screenLayer（密码界面+DetailsBG，铺满 #stage 视口）、RPCN_stage（地图画布）、RPCN_topLayer（Back 按钮）
+       三者默认 transform-origin 都是各自元素中心=屏幕中心；都用独立的 CSS `scale` 属性（与原有 transform 叠加，
+       不覆盖 #stage 的适配缩放）。传空字符串=复位。 */
+    function pwSetWrongPunch(scTxt){
+        var sl = els.screenLayer;
+        var bs = document.getElementById('RPCN_stage');
+        var tl = document.getElementById('RPCN_topLayer');
+        if (sl) sl.style.scale = scTxt || '';
+        if (bs) bs.style.scale = scTxt || '';
+        if (tl) tl.style.scale = scTxt || '';
+    }
+
+    var closeTimers = [];
+    function clearCloseTimers(){ closeTimers.forEach(clearTimeout); closeTimers = []; }
+
+    function resetWrongVisual(){
+        clearWrongTimers();
+        cancelWrongAnim();
+        els.redbg.style.opacity = '0';
+        pwSetOpticsFilter(false);
+        if (els.opticsDisp) els.opticsDisp.setAttribute('scale', '0');
+        els.passInput.placeholder = PLACEHOLDER_DEFAULT;
+        pwSetWrongPunch('');
+    }
+
+    var pwOpen = false;
+    var PW_ONLY = /[?&]pw=1/.test(location.search);  /* 锁屏直入密码页模式（无主界面） */
+    function openPanel(){
+        clearCloseTimers();
+        pwOpen = true;
+        els.stage.classList.add('pw-open');
+        cancelOpenAnim();
+        resetWrongVisual();
+        openFrozen = null;
+        els.root.classList.add('open');
+        els.root.style.transition = 'none';
+        els.passInput.value = '';
+
+        /* Open(): 输入密码音效；循环 BGM 由背景层持有，这里只对其加低频滤波 */
+        pendingOpenSound = true;
+        playSfx(audio.open, 'open');
+        if (window.RPCN_Audio) window.RPCN_Audio.setLowpass(true);
+
+        if (FREEZE_OPEN_T !== null){
+            openFrozen = FREEZE_OPEN_T;
+            setOpenState(FREEZE_OPEN_T);
+            showDetailsAt(FREEZE_OPEN_T);
+            return;
+        }
+        if (INSTANT){
+            setOpenState(DUR);
+            showDetailsAt(DDUR);
+            return;
+        }
+        startOpenAnim();
+        startDetailsAnim();
+    }
+
+    function closePanel(){
+        clearCloseTimers();
+        cancelOpenAnim();
+        cancelDetailsAnim();
+        openFrozen = null;
+        resetWrongVisual();
+        els.detailsBg.style.transition = 'opacity 0.25s linear';
+        els.detailsBg.style.opacity = '0';
+        var roClose = document.getElementById('redOverlay');
+        if (roClose){ roClose.style.transition = 'opacity 0.25s linear'; roClose.style.opacity = '0'; }
+        els.root.classList.remove('open');
+        els.root.style.transition = 'opacity 0.25s linear'; // CloseFadeSeconds = 0.25
+        els.root.style.opacity = '0';
+        els.passInput.blur();
+        pwOpen = false;
+        els.stage.classList.remove('pw-open');
+        if (window.RPCN_Audio) window.RPCN_Audio.setLowpass(false);
+    }
+
+    /* 退出密码页面（返回地图）：播放 Tap3，渐隐密码页面，派发 Back_To_the_Map */
+    function exitPassword(){
+        if (!pwOpen) return;
+        clearCloseTimers();
+        playSfx(audio.exit);
+        closePanel();
+        console.log('[Event] Back_To_the_Map');
+        window.dispatchEvent(new CustomEvent('Back_To_the_Map'));
+    }
+    /* 锁屏宿主裁决入口：供第二个 <script> 的 __phigrVerdict 调用（本 IIFE 内函数不对外暴露） */
+    function hostWrong(){ triggerWrong(); }
+    function hostAccept(){
+        clearCloseTimers(); clearWrongTimers(); cancelWrongAnim();
+        playSfx(audio.correct);
+        closeTimers.push(setTimeout(function(){
+            closePanel();
+            if (window.RPCN_Background && window.RPCN_Background.accept) window.RPCN_Background.accept();
+        }, 300));
+    }
+    window.RPCN_Password = { isOpen: function(){ return pwOpen; }, open: openPanel, exit: exitPassword, hostWrong: hostWrong, hostAccept: hostAccept };
+
+    /* ================= Wrong password ================= */
+    var wrongAnimId = null, wrongAnimStart = 0, wrongTimers = [];
+    var wrongPrevT = 0;   /* 当前错误动画已推进到的归一化时间 0..1（tickWrong 用） */
+
+    function clearWrongTimers(){ wrongTimers.forEach(clearTimeout); wrongTimers = []; }
+    function cancelWrongAnim(){ if (wrongAnimId){ cancelAnimationFrame(wrongAnimId); wrongAnimId = null; } }
+
+    function setWrongState(t){
+        t = Math.max(0, t);
+        /* RedBG Image Fade：TweenInfo 1395 先置 alpha=0.6，TweenInfo 1394 在 1s 内按曲线淡出到 0 */
+        var p = clamp01(t / 1.0);
+        var cv = clamp01(evalWeighted(RED_FADE_KEYS, p));
+        els.redbg.style.opacity = (0.6 * (1 - cv)).toFixed(4);
+
+        /* WrongPasswordOptics：fov = 110 -> 0（1s，wrongPasswordOpticsCurve） */
+        var ov = clamp01(evalWeighted(OPTICS_KEYS, p));
+        var fov = Math.max(0, 110 * (1 - ov));
+
+        /* 锁屏宿主（CEF 软件渲染）：原版 WrongPasswordOptics 是全屏鱼眼后处理 fov=110→0，曲线起始最陡
+           （峰值瞬间到位，~0.2s 已回落 80%），没有横向位移/旋转。软件渲染做不了逐像素鱼眼，
+           这里用同一条曲线驱动整屏“放大冲一下再回落”的脉冲（1.0→1.07→1.0，只放大不缩小，无露边）；
+           红色闪烁由 #redbg 负责。 */
+        if (window.PhigrHost){
+            /* 峰值 fov=110 → 放大 7%（1.07），按原曲线回落到 1；只放大不缩小，画面四周不会露底/露红边 */
+            var scTxt = (fov > 0.05) ? (1 + 0.07 * (fov / 110)).toFixed(4) : '';
+            pwSetWrongPunch(scTxt);
+            return;
+        }
+
+        /* 浏览器（GPU）下：用 SVG 径向位移近似鱼眼 FOV 后处理 */
+        var scalePx = fov * 0.85;
+        if (scalePx > 0.05 && els.opticsDisp){
+            // 负 scale：feDisplacementMap 正向是往中心收缩（凹），取负变成向外膨胀（凸）
+            els.opticsDisp.setAttribute('scale', (-scalePx).toFixed(2));
+            pwSetOpticsFilter(true);
+        } else {
+            pwSetOpticsFilter(false);
+            if (els.opticsDisp) els.opticsDisp.setAttribute('scale', '0');
+        }
+    }
+    function tickWrong(now){
+        /* 宿主低帧率（1~4fps）下 rAF 间隔可能 0.3~1s，整段 1s 动画会被一帧吞掉：
+           每帧最多推进 0.25（至少 4 帧跑完），峰值/回落每一级都保证被画出来；20fps 时不受影响（原速 1s）。 */
+        var wallT = (now - wrongAnimStart) / 1000;
+        if (wallT < 0) wallT = 0;
+        if (wallT > 1.0) wallT = 1.0;
+        var step = wallT - wrongPrevT;
+        if (step < 0) step = 0;
+        var maxStep = window.PhigrHost ? 0.25 : 1.0;
+        if (step > maxStep) step = maxStep;
+        var t = wrongPrevT + step;
+        if (t > 1.0) t = 1.0;
+        wrongPrevT = t;
+        setWrongState(t);
+        if (t < 1.0){ wrongAnimId = requestAnimationFrame(tickWrong); }
+        else { wrongAnimId = null; setWrongState(1.0); }
+    }
+    function startWrongEffects(startAt){
+        /* b__4：清空输入、替换占位符、redBG+optics 开始、2s 后恢复占位符 */
+        els.passInput.value = '';
+        els.passInput.placeholder = PLACEHOLDER_WRONG;
+        try { els.passInput.focus({ preventScroll:true }); } catch(err){}
+        wrongAnimStart = startAt;
+        wrongPrevT = 0;
+        wrongAnimId = requestAnimationFrame(tickWrong);
+        wrongTimers.push(setTimeout(function(){
+            els.passInput.placeholder = PLACEHOLDER_DEFAULT;
+        }, PLACEHOLDER_RESET_DELAY * 1000));
+    }
+    function triggerWrong(){
+        clearWrongTimers();
+        cancelWrongAnim();
+        playSfx(audio.wrong);   // OnWrongPassword 先播错误音
+        console.log('[Event] warn');
+        window.dispatchEvent(new CustomEvent('warn'));
+        els.redbg.style.opacity = '0';
+        pwSetOpticsFilter(false);
+        if (els.opticsDisp) els.opticsDisp.setAttribute('scale', '0');
+        if (window.PhigrHost){
+            /* 软件渲染：先把放大脉冲复位到峰值（fov=110 → scale 1.07），随后由 setWrongState 按原曲线逐帧收回 */
+            pwSetWrongPunch('1.0700');
+        }
+        /* Submit 异步解密失败 → OnWrongPassword：先播放错误音，0.1s 后执行 b__4 */
+        var startAt = performance.now() + WRONG_DELAY * 1000 + 1;
+        wrongTimers.push(setTimeout(function(){ startWrongEffects(startAt); }, WRONG_DELAY * 1000));
+    }
+
+    var lastSubmitAt = 0;
+    function submit(){
+        var val = els.passInput.value;
+        /* 锁屏宿主（phigr_ui.exe）：密码交给 Credential Provider 做真实 Windows 校验，结果由 __phigrVerdict 回来 */
+        if (window.PhigrHost && window.PhigrHost.submit){
+            var nowMs = (window.performance && performance.now) ? performance.now() : Date.now();
+            if (nowMs - lastSubmitAt < 400) return;   /* 防连按 Enter / 双击造成的重复提交 */
+            lastSubmitAt = nowMs;
+            console.log('[Event] submit');
+            window.PhigrHost.submit(val);
+            return;
+        }
+        if (DEMO_SECRET !== '' && val === DEMO_SECRET){
+            /* 正确：播放正确音效，0.3s 后淡出到黑（FadeToBlackThenStartC9S6） */
+            clearCloseTimers();
+            playSfx(audio.correct);
+            closeTimers.push(setTimeout(function(){
+                closePanel();
+                if (window.RPCN_Background && window.RPCN_Background.accept) window.RPCN_Background.accept();
+            }, 300));
+        } else {
+            triggerWrong();
+        }
+    }
+
+    els.submit.addEventListener('click', function(e){
+        e.preventDefault();
+        submit();
+    });
+    /* 密码输入强制英文/ASCII：禁止 IME 组字，过滤掉任何非 ASCII 字符（中文/全角/emoji） */
+    function passAsciiOnly(v){ return String(v == null ? '' : v).replace(/[^\x20-\x7E]/g, ''); }
+    els.passInput.addEventListener('compositionstart', function(e){
+        e.preventDefault();
+        try { els.passInput.blur(); els.passInput.focus({ preventScroll:true }); } catch(err){ try { els.passInput.focus(); } catch(_){} }
+    });
+    els.passInput.addEventListener('compositionupdate', function(e){ e.preventDefault(); });
+    els.passInput.addEventListener('compositionend', function(){
+        var v = passAsciiOnly(els.passInput.value);
+        if (v !== els.passInput.value) els.passInput.value = v;
+    });
+    els.passInput.addEventListener('beforeinput', function(e){
+        if (e.inputType && e.inputType.indexOf('Composition') >= 0) e.preventDefault();
+    });
+    els.passInput.addEventListener('input', function(){
+        var v = passAsciiOnly(els.passInput.value);
+        if (v !== els.passInput.value){
+            var p = els.passInput.selectionStart || v.length;
+            els.passInput.value = v;
+            p = Math.min(p, v.length);
+            try { els.passInput.setSelectionRange(p, p); } catch(_){}
+        }
+    });
+    els.passInput.addEventListener('keydown', function(e){
+        if (e.isComposing || e.keyCode === 229) return;   // 输入法组字期间不提交
+        if (e.key === 'Enter'){
+            e.preventDefault();
+            submit();
+        }
+    });
+    /* 兜底（Winlogon 宿主任意时刻焦点丢失时）：面板已打开但键盘事件落到别的元素上，
+       可打印字符直接追加进输入框，回车照常提交 */
+    document.addEventListener('keydown', function(e){
+        if (!pwOpen) return;
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.target === els.passInput) return;
+        if (e.key === 'Enter'){ e.preventDefault(); submit(); return; }
+        if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey){
+            if (!/^[\x20-\x7E]$/.test(e.key)) return;   // 非 ASCII（含中文/输入法组字键）不进密码框
+            e.preventDefault();
+            try { els.passInput.focus({ preventScroll:true }); } catch(err){ els.passInput.focus(); }
+            els.passInput.value += e.key;
+        }
+    }, true);
+
+    /* 演示控制 */
+    window.addEventListener('keydown', function(e){
+        if (e.key === 'Escape' && !PW_ONLY) exitPassword();
+    });
+
+    window.addEventListener('resize', function(){
+        layout();
+    });
+
+    /* ================= 启动 ================= */
+    layout();
+    if (/[?&]pw=1/.test(location.search)) openPanel();
+    if (OPTICS_TEST !== null){
+        els.opticsDisp.setAttribute('scale', OPTICS_TEST);
+        pwSetOpticsFilter(true);
+    }
+
+    if (/[?&]debug=1/.test(location.search)){
+        setTimeout(function(){
+            var ids = ['inputPassword','bg','header','titleImg','side','sideL','sideR','inputRow','lineL','field','lineR','fieldInput','submit'];
+            var s = 'inner ' + window.innerWidth + 'x' + window.innerHeight + ' dpr ' + window.devicePixelRatio + '\n';
+            ids.forEach(function(id){
+                var e = document.getElementById(id);
+                var r = e.getBoundingClientRect();
+                var cs = getComputedStyle(e);
+                s += id + ': ' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' op=' + cs.opacity + '\n';
+            });
+            var pre = document.createElement('pre');
+            pre.textContent = s;
+            pre.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#fff;color:#000;font:12px/1.35 Consolas,monospace;padding:6px;';
+            document.body.appendChild(pre);
+        }, 1000);
+    }
+
+})();
+</script>
+
+<script>
+(function(){
+    'use strict';
+    var blackout = document.getElementById('RPCN_blackout');
+    var stage = document.getElementById('RPCN_stage');
+    var accepting = false, menuBlack = false;
+
+    function playTap(){
+        try {
+            var a = document.getElementById('audioTap');
+            a.currentTime = 0;
+            var p = a.play();
+            if (p && p.catch) p.catch(function(){});
+        } catch(e){}
+    }
+
+    /* ===== SaturnOS 开屏动画（时间轴与 PhigrOSBootShell / shell ui/index.html 一致） =====
+       密码正确 → 渐黑 1s 后在宿主窗口内接着播开屏；持续摆动直到宿主在桌面切换后退出。
+       同时用 console PHIGR_MSG splash-start 让宿主写共享时间戳 splash_sync.txt，Shell 读同一时间轴无缝接续。 */
+    var spRoot = document.getElementById('RPCNS_root');
+    var spStage = document.getElementById('RPCNS_stage');
+    var spLogo = document.getElementById('RPCNS_logo');
+    var spSideL = document.getElementById('RPCNS_sideL'), spSideR = document.getElementById('RPCNS_sideR');
+    var spPowered = document.getElementById('RPCNS_powered');
+    var spAnim = document.getElementById('RPCNS_anim');
+    var spParas = spAnim ? spAnim.querySelectorAll('.rpcns-para') : [];
+    var SP = { entry0: 0.05, entryDur: 0.66, animIn: 0.35, paraSpeed: 6.0 };
+    function spClamp01(x){ return x < 0 ? 0 : (x > 1 ? 1 : x); }
+    function spEaseOutQuart(t){ t = spClamp01(t); return 1 - Math.pow(1 - t, 4); }
+    function spFit(){
+        var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+        spStage.style.transform = 'scale(' + s + ')';
+    }
+    function spRender(t){
+        var kEntry = spEaseOutQuart((t - SP.entry0) / SP.entryDur);
+        spLogo.style.opacity = spClamp01((t - SP.entry0) / 0.12);
+        spLogo.style.transform = 'scale(' + (0.7 * kEntry) + ')';
+        var sideW = 1060 * kEntry;
+        spSideL.style.transform = 'translate(' + (960 - sideW / 2 - 286) + 'px,' + (540 - 216.5) + 'px)';
+        spSideR.style.transform = 'translate(' + (960 + sideW / 2) + 'px,' + (540 - 216.5) + 'px) scaleX(-1)';
+        spSideL.style.opacity = spSideR.style.opacity = spClamp01(kEntry * 1.15);
+        spPowered.style.opacity = kEntry;
+        var on = t >= SP.animIn;
+        spAnim.style.opacity = on ? 1 : 0;
+        if (on) {
+            var tc = t - SP.animIn;
+            for (var i = 0; i < spParas.length; i++) {
+                var w = 0.5 + 0.5 * Math.sin(tc * SP.paraSpeed - i * 1.05);
+                var pw = 0.30 + 0.70 * w;
+                spParas[i].style.opacity = (0.35 + 0.65 * w);
+                spParas[i].style.transform = 'skewX(-20deg) translateY(' + (-(1.2 * w)) + 'px) scaleY(' + (0.6 + 0.5 * pw) + ')';
+            }
+        }
+    }
+    var spStartPerf = 0, spStarted = false;
+    function spTick(now){
+        spRender((now - spStartPerf) / 1000);
+        requestAnimationFrame(spTick);
+    }
+    function startSplash(){
+        if (spStarted) return;
+        spStarted = true;
+        spFit();
+        window.addEventListener('resize', spFit);
+        spRoot.classList.add('on');
+        spRender(0);
+        spStartPerf = performance.now();
+        console.log('[Event] Splash_Start');
+        console.log('PHIGR_MSG ' + JSON.stringify({ type: 'splash-start' }));
+        requestAnimationFrame(spTick);
+    }
+
+    window.RPCN_Background = {
+        /* 普通页面 Back：直接进入黑屏，需刷新恢复 */
+        backToMenu: function(){
+            if (menuBlack) return;
+            menuBlack = true;
+            playTap();
+            blackout.style.pointerEvents = 'auto';
+            blackout.style.opacity = '1';
+            stage.style.pointerEvents = 'none';
+            if (window.RPCN_Audio) window.RPCN_Audio.fadeOut();
+            console.log('[Event] Back_To_the_Menu');
+            window.dispatchEvent(new CustomEvent('Back_To_the_Menu'));
+        },
+        /* 睡眠唤醒后（宿主注入调用）：撤掉黑幕、恢复地图页与 BGM，可再次点返回重新睡眠 */
+        wakeFromBlackout: function(){
+            if (!menuBlack) return;
+            menuBlack = false;
+            blackout.style.transition = 'none';
+            blackout.style.opacity = '0';
+            blackout.style.pointerEvents = 'none';
+            stage.style.pointerEvents = '';
+            setTimeout(function(){ blackout.style.transition = ''; }, 60);
+            if (window.RPCN_Audio){ window.RPCN_Audio.start(); if (window.RPCN_Audio.restore) window.RPCN_Audio.restore(); }
+            console.log('[Event] Wake_From_Blackout');
+        },
+        /* 密码正确：密码页与背景板一起渐隐 → 全屏黑，随后派发 accept */
+        accept: function(){
+            if (accepting) return;
+            accepting = true;
+            playTap && 0;
+            stage.style.transition = 'opacity 1s linear';
+            stage.style.opacity = '0';
+            blackout.style.pointerEvents = 'auto';
+            blackout.style.opacity = '1';
+            if (window.RPCN_Audio) window.RPCN_Audio.fadeOut();
+            setTimeout(function(){
+                console.log('[Event] accept');
+                window.dispatchEvent(new CustomEvent('accept'));
+                startSplash();
+            }, 1000);
+        }
+    };
+
+    window.RPCN_handleBackClick = function(){
+        /* 锁屏直入密码页（?pw=1）：没有主界面可回，Back 直接忽略，避免黑屏/露出地图 */
+        if (/[?&]pw=1/.test(location.search)) return;
+        if (window.RPCN_Password && window.RPCN_Password.isOpen()) window.RPCN_Password.exit();
+        else window.RPCN_Background.backToMenu();
+    };
+
+    /* ===== 锁屏宿主桥：原生侧裁决（wrong / accept） ===== */
+    window.__phigrVerdict = function(kind){
+        console.log('[Host] verdict ' + kind);
+        var P = window.RPCN_Password;
+        if (!P) return;
+        if (kind === 'wrong' && P.hostWrong) P.hostWrong();
+        else if (kind === 'accept' && P.hostAccept) P.hostAccept();
+    };
+    /* 把页面事件同步给原生宿主（仅当 PhigrHost 存在时） */
+    ['Login','Back_To_the_Map','Back_To_the_Menu','warn','accept'].forEach(function(n){
+        window.addEventListener(n, function(){ try { if (window.PhigrHost && window.PhigrHost.event) window.PhigrHost.event(n); } catch(e){} });
+    });
+
+    window.addEventListener('Login', function(){
+        if (window.RPCN_Password && !window.RPCN_Password.isOpen()) window.RPCN_Password.open();
+    });
+
+    /* ===== 地图页：键盘任意按键 → 打开密码输入界面（鼠标仍需点击中央六边形） ===== */
+    window.addEventListener('keydown', function(e){
+        if (e.repeat) return;
+        if (e.isComposing || e.keyCode === 229) return;
+        if (/[?&]pw=1/.test(location.search)) return;          // 直入密码页模式
+        if (accepting || menuBlack) return;                    // 已提交/黑屏退出中
+        if (window.RPCN_Password && window.RPCN_Password.isOpen()) return;   // 已在密码页
+        if (e.target && e.target.id === 'passInput') return;
+        e.preventDefault();
+        e.stopImmediatePropagation();                          // 防止本次按键继续落到密码框/文档兜底输入
+        console.log('[Event] Login');
+        window.dispatchEvent(new CustomEvent('Login'));
+    }, true);
+
+    /* ===== 密码界面分层视差 =====
+       共 3 层，深度（最大位移，舞台逻辑像素）都比地图层（28）大：
+         1) BG + 三角网格：detailsTri / detailsGrid / bgUnderGrid
+         2) ACCESS DENIED 标题与副标题：titleWrap
+         3) 左右尖括号框 + 输入框与确认键：sideL / sideR / inputRow
+       红色覆盖（redOverlay / redbg / detailsBlur）不参与分层，保持静止。
+       用 CSS 独立 translate 属性叠加，不覆盖原有的 transform（scale 等）。 */
+    (function(){
+        var layers = [
+            { depth: 38,  els: ['detailsTri', 'detailsGrid', 'bgUnderGrid'] },
+            { depth: 92,  els: ['titleWrap'] },
+            { depth: 110, els: ['sideL', 'sideR', 'inputRow'] }
+        ];
+        layers.forEach(function(L){
+            L.nodes = L.els.map(function(id){ return document.getElementById(id); }).filter(Boolean);
+            L.cur = { x: 0, y: 0 };
+        });
+        var tgt = { x: 0, y: 0 };
+        window.addEventListener('mousemove', function(e){
+            var nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+            var ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
+            tgt.x = Math.max(-1, Math.min(1, nx));
+            tgt.y = Math.max(-1, Math.min(1, ny));
+        });
+        document.documentElement.addEventListener('mouseleave', function(){ tgt.x = 0; tgt.y = 0; });
+        window.addEventListener('blur', function(){ tgt.x = 0; tgt.y = 0; });
+        var last = 0;
+        var litePar = /[?&]lite=1/.test(location.search);
+        var lastLite = 0;
+        function tick(now){
+            if (litePar){   // LITE：视差层同步节拍到 ≈30fps，减少无谓的层重绘
+                requestAnimationFrame(tick);
+                if (lastLite && now - lastLite < 33) return;
+                lastLite = now;
+            }
+            var dt = last ? Math.min(litePar ? 0.1 : 0.05, (now - last) / 1000) : 0;
+            last = now;
+            var k = dt > 0 ? Math.min(1, dt * 5.0) : 0;
+            for (var i = 0; i < layers.length; i++){
+                var L = layers[i];
+                L.cur.x += (tgt.x * L.depth - L.cur.x) * k;
+                L.cur.y += (tgt.y * L.depth - L.cur.y) * k;
+                var s = L.cur.x.toFixed(2) + 'px ' + L.cur.y.toFixed(2) + 'px';
+                for (var j = 0; j < L.nodes.length; j++){
+                    if (L.nodes[j].style.translate !== s) L.nodes[j].style.translate = s;
+                }
+            }
+            requestAnimationFrame(tick);
+        }
+        requestAnimationFrame(tick);
+    })();
+
+    /* ===== 背景层持有的循环 BGM：WebAudio（buffer loop → lowpass → gain） ===== */
+    (function(){
+        // bgm_data.js 延迟加载（首屏显示后再注入，15.5MB 不进首屏关键路径）；加载完若此前已请求播放则自动开始
+        var ctx = null, lp = null, gain = null, buf = null, src = null, started = false, decoding = false, b64buf = null;
+        var wantStart = false, bgmReq = false;
+        function b64ToBuf(b64){
+            var bin = atob(b64), len = bin.length, u8 = new Uint8Array(len);
+            for (var i = 0; i < len; i++) u8[i] = bin.charCodeAt(i);
+            return u8.buffer;
+        }
+        function ensureCtx(){
+            if (ctx) return;
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            ctx = new AC();
+            lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 20000; lp.Q.value = 0.7071;
+            gain = ctx.createGain(); gain.gain.value = 0.55;
+            lp.connect(gain); gain.connect(ctx.destination);
+        }
+        function playBuf(){
+            if (!ctx || !buf || src) return;
+            src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(lp); src.start(0);
+        }
+        function start(){
+            var BGM = window.RPCN_BGM_BASE64 || '';
+            if (!BGM){ wantStart = true; loadBgm(); return; }
+            if (started) return;
+            started = true;
+            ensureCtx(); if (!ctx) return;
+            try { if (ctx.state === 'suspended') ctx.resume(); } catch(e){}
+            if (buf){ playBuf(); return; }
+            if (decoding) return;
+            decoding = true;
+            try { if (!b64buf) b64buf = b64ToBuf(BGM); } catch(e){ decoding = false; started = false; return; }
+            var copy = b64buf.slice(0);
+            function ok(dec){ buf = dec; decoding = false; playBuf(); }
+            function bad(){ decoding = false; started = false; }
+            try {
+                var pr = ctx.decodeAudioData(copy, ok, bad);
+                if (pr && pr.catch) pr.catch(bad);
+            } catch(e){ bad(); }
+        }
+        function setLowpass(on){
+            ensureCtx(); if (!ctx || !lp) return;
+            var t = ctx.currentTime, f = on ? 520 : 20000;
+            try {
+                lp.frequency.cancelScheduledValues(t);
+                lp.frequency.setValueAtTime(lp.frequency.value, t);
+                lp.frequency.exponentialRampToValueAtTime(Math.max(20, f), t + 0.25);
+            } catch(e){ lp.frequency.value = f; }
+        }
+        function fadeOut(){
+            if (!ctx || !gain) return;
+            var t = ctx.currentTime;
+            try {
+                gain.gain.cancelScheduledValues(t);
+                gain.gain.setValueAtTime(gain.gain.value, t);
+                gain.gain.linearRampToValueAtTime(0, t + 0.8);
+            } catch(e){ gain.gain.value = 0; }
+        }
+        function restore(){   // 唤醒后把 BGM 音量淡回来（fadeOut 之后 start 因 started 直接 return，不会重新出声）
+            if (!ctx || !gain) return;
+            try { if (ctx.state === 'suspended') ctx.resume(); } catch(e){}
+            var t = ctx.currentTime;
+            try {
+                gain.gain.cancelScheduledValues(t);
+                gain.gain.setValueAtTime(gain.gain.value, t);
+                gain.gain.linearRampToValueAtTime(0.55, t + 0.4);
+            } catch(e){ gain.gain.value = 0.55; }
+        }
+        window.RPCN_Audio = { start: start, setLowpass: setLowpass, fadeOut: fadeOut, restore: restore };
+        function loadBgm(){
+            if (bgmReq) return;
+            bgmReq = true;
+            var s = document.createElement('script');
+            s.src = 'assets/bgm_data.js';
+            s.onload = function(){ if (wantStart) start(); };
+            s.onerror = function(){ bgmReq = false; };
+            document.head.appendChild(s);
+        }
+        // 首屏画出来之后再拉 BGM（不阻塞加载）
+        setTimeout(loadBgm, 1200);
+        function unlock(){
+            start();
+            if (ctx && ctx.state === 'suspended'){ try { ctx.resume(); } catch(e){} }
+        }
+        window.addEventListener('pointerdown', unlock, true);
+        window.addEventListener('keydown', unlock, true);
+    })();
+})();
+</script>
+
+</body>
+</html>

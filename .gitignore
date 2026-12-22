@@ -1,0 +1,42 @@
+# ===== 内部资料 / 敏感信息（待清理，禁止上传）=====
+AGENTS.md
+*.log
+*.reg
+probe.on
+boot_guard.done
+boot_cover.id
+
+# ===== 压缩包 / 备份 / 本地测试 =====
+*.zip
+*.7z
+*.tar.xz
+backup*/
+backups/
+_shots/
+*_shots/
+merged_ui/archive/
+
+# ===== 二进制与构建产物（只上传源码/脚本）=====
+*.exe
+*.dll
+*.sys
+*.obj
+*.pdb
+*.lib
+*.ilk
+*.exp
+*.res
+*.user
+**/build/
+**/build_*/
+installer/payload/
+
+# ===== 依赖/运行时（体积过大，走 Release 或构建时下载）=====
+cef_binary*/
+cef/runtime/
+runtime/
+payload/
+node_modules/
+.venv/
+__pycache__/
+*.pyc

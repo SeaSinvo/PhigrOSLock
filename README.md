@@ -1,0 +1,290 @@
+# PhigrOSLock
+
+> 基于 Phigros 视觉风格的 Windows 自定义登录界面
+> 作者：b 站 SeaSinvo
+
+PhigrOSLock 是一个非官方粉丝项目，尝试把 Phigros 第九章风格的界面复原为可交互的 HTML 页面，并通过 Windows 凭据提供程序与 CEF 全屏宿主接管 Windows 10 的登录画面。
+
+> **实现方式说明**
+>
+> ：本项目不修改 Windows 原生登录界面的文件或界面内容，也不替换系统自带的 LogonUI；自定义界面以独立全屏置顶窗口的形式覆盖在原生登录界面之上。登录验证仍由 Windows 原生凭据流程完成。
+> 本项目与 Phigros 官方及南京鸽游网络有限公司无关。游戏图片、字体及相关素材资源的版权归南京鸽游网络有限公司所有，请勿用于商业用途。
+
+## 效果预览
+
+
+
+![地图主界面](merged_ui/preview_map.png)
+
+
+
+![密码输入页](merged_ui/preview_password.png)
+
+
+
+![SaturnOS 开屏动画](merged_ui/preview_splash.png)
+
+## 安装与卸载
+
+
+
+1. 下载 Release 中的安装包并解压。
+
+2. 双击 `install.bat`，按提示允许管理员权限。
+
+3. 安装位置就是 `install.bat` 所在的目录；安装完成后不要移动或删除该目录。
+
+4. 双击同目录下的 `uninstall.bat` 即可卸载。
+
+`install.bat` 主要会完成以下操作：
+
+
+
+* 关闭旧版本相关进程；
+
+* 部署登录界面所需文件；
+
+* 注册 Windows 凭据提供程序；
+
+* 关闭 Windows 原生锁屏；
+
+* 创建并启动登录保护服务，避免开机时露出原生登录界面；
+
+* 检查安装是否完整。
+
+`uninstall.bat` 会停止相关服务、移除凭据提供程序与保护服务、恢复 Windows 默认锁屏 / 登录设置，并清理安装目录中的程序文件。
+
+如果自定义界面无法使用，可以点击界面左上角的返回按钮，或按 `Esc` / `F12` / `Alt+F4` 退回原生登录界面。
+
+## 工作原理
+
+项目由四个部分组成：
+
+
+
+* **凭据提供程序（Credential Provider）**：由 LogonUI 加载，负责在 Windows 登录流程中启动自定义界面、转发密码输入、接收校验结果，并在展示期间覆盖原生界面。
+
+* **CEF 宿主（phigr\_ui.exe）**：全屏无边框窗口，通过 Chromium Embedded Framework 加载 `merged_ui/index.html`，并与凭据提供程序通过命名管道通信。
+
+* **登录界面页面（merged\_ui）**：负责地图主界面、密码输入页与 SaturnOS 开屏动画的全部绘制和交互。
+
+* **黑幕守护（phigr\_guard.exe/phigr\_cover.exe）**：在开机或锁屏阶段、自定义页面尚未显示时遮挡 Windows 原生界面；宿主窗口可见后自动撤下，不干扰 Ctrl+Alt+Del 与 UAC 界面。
+
+整体调用流程：
+
+
+
+```
+Winlogon / LogonUI
+        │  加载
+        ▼
+PhigrOSCredentialProvider.dll
+        │  启动进程内黑幕 + 拉起宿主
+        ▼
+phigr_ui.exe（CEF OSR 全屏宿主）
+        │  加载页面并注入当前 Windows 账户头像
+        ▼
+merged_ui/index.html
+  ├─ 地图主界面（点击六边形或按任意键进入）
+  ├─ 密码输入页
+  └─ SaturnOS 开屏动画
+        │
+        ├─ 密码正确 → 系统校验通过 → 开屏盖住欢迎界面 → 进入桌面
+        └─ 返回 / Esc / F12 / Alt+F4 → 本次退回原生 LogonUI
+```
+
+密码不会保存在页面或程序中：页面只负责收集输入并交给凭据提供程序，由 Windows 原生凭据流程校验。校验失败时只触发界面错误反馈，不会进入系统的错误确认状态；校验通过后，宿主保持在最上层播放开屏动画，直到系统切换到用户桌面。
+
+## 项目结构
+
+
+
+```
+PhigrOSLock/
+├─ merged_ui/                     # 登录界面页面与资源
+│  ├─ index.html                  # 主页面：地图、密码页、开屏动画
+│  ├─ assets/                     # 贴图、字体、音频、动画脚本、打包后的资源
+│  │  ├─ resources.js
+│  │  ├─ bgm_data.js
+│  │  └─ ...
+│  ├─ tools/
+│  │  ├─ pack_assets.py           # 打包贴图/动画资源为 resources.js
+│  │  └─ pack_bgm.py              # 打包背景音乐为 bgm_data.js
+│  ├─ preview_map.png
+│  ├─ preview_password.png
+│  ├─ preview_splash.png
+│  └─ README.md                   # 页面层详细说明
+├─ native/
+│  ├─ credential-provider/        # Windows 凭据提供程序
+│  │  ├─ src/PhigrOSCredentialProvider.cpp
+│  │  ├─ src/PhigrOSCredentialProvider.def
+│  │  ├─ CMakeLists.txt
+│  │  └─ build.bat
+│  ├─ cef-host/                   # CEF OSR 全屏宿主
+│  │  ├─ src/phigr_ui.cpp
+│  │  ├─ src/phigr_ui.manifest
+│  │  ├─ build_wrapper.bat        # 编译 libcef_dll_wrapper.lib
+│  │  └─ build_phigr_ui.bat
+│  ├─ guard/                      # 开机/锁屏黑幕守护服务
+│  │  ├─ phigr_guard.cpp
+│  │  └─ build_guard.bat
+│  └─ cover/                      # 兜底遮挡窗口
+│     ├─ phigr_cover.cpp
+│     └─ build_cover.bat
+├─ installer/                     # 安装与卸载脚本
+│  ├─ install.bat
+│  ├─ uninstall.bat
+│  └─ 使用说明.txt
+├─ .gitattributes
+├─ .gitignore
+├─ LICENSE
+├─ THIRD_PARTY_NOTICES.md
+└─ README.md
+```
+
+## 直接运行页面
+
+页面不依赖服务器，浏览器直接打开即可预览：
+
+
+
+```
+merged_ui/index.html
+```
+
+可用参数：
+
+
+
+* `?pw=1`：跳过点击，直接打开密码输入页；
+
+* `?lite=1`：启用低帧率模式（适合虚拟机）；
+
+* `?instant=1`：跳过开场动画，直接显示终帧。
+
+页面资源和事件说明见 [merged\_ui/README.md](merged_ui/README.md)。
+
+## 构建原生组件
+
+### 环境要求
+
+
+
+* Windows 10 x64
+
+* Visual Studio 2022 Build Tools（安装 “使用 C++ 的桌面开发” 工作负载）
+
+* CEF 二进制发行版：`cef_binary_160.1.0+g2ac1e63+chromium-160.0.8195.19_windows64_beta`
+
+
+  * 由于 CEF 体积较大，本仓库不包含该二进制包，请自行下载对应版本。
+
+### 环境变量
+
+
+
+* `VS_VCVARS`（可选）：指向 `vcvars64.bat`。未设置时会尝试 `D:\VSBuildTools\...`，也可以直接在 “x64 Native Tools Command Prompt” 中运行脚本。
+
+* `CEF_ROOT`（编译 CEF 宿主时必需）：指向 CEF 二进制发行版根目录，该目录下应包含 `include\cef_app.h`、`Release\libcef.lib` 和 `libcef_dll\`。
+
+### 编译
+
+在仓库根目录执行：
+
+
+
+```
+call native\cef-host\build_wrapper.bat
+call native\cef-host\build_phigr_ui.bat
+call native\credential-provider\build.bat
+call native\guard\build_guard.bat
+call native\cover\build_cover.bat
+```
+
+产物位置：
+
+
+
+| 组件     | 产物                                                               |
+| ------ | ---------------------------------------------------------------- |
+| 凭据提供程序 | `native\credential-provider\build\PhigrOSCredentialProvider.dll` |
+| CEF 宿主 | `native\cef-host\src\build\phigr_ui.exe`                         |
+| 黑幕守护服务 | `native\guard\build\phigr_guard.exe`                             |
+| 兜底遮挡窗口 | `native\cover\build\phigr_cover.exe`                             |
+
+制作安装包时，需要将上述产物与 CEF 运行时文件、`merged_ui\` 一起放入 `payload\` 对应目录：
+
+
+
+```
+payload/
+├─ cef/                         # phigr_ui.exe、phigr_guard.exe、phigr_cover.exe 与 CEF 运行时
+├─ cp_probe/                    # PhigrOSCredentialProvider.dll、probe.on
+└─ merged_ui/                   # index.html 与 assets/
+```
+
+安装脚本 `installer/install.bat` 会以自身所在目录为安装根目录进行部署。
+
+### 重新打包页面资源
+
+修改 `merged_ui\assets` 中的贴图或音频后，可执行：
+
+
+
+```
+cd merged_ui
+python tools\pack_assets.py
+python tools\pack_bgm.py
+```
+
+> 页面通过
+> `file://`
+> 直接打开，WebGL 贴图与背景音乐已打包为 data URI 形式，因此不依赖本地服务器。
+
+## 适配与二次开发
+
+
+
+* 页面逻辑集中在 `merged_ui/index.html` 与 `merged_ui/assets/anim_*.js`；
+
+* 背景图、六边形头像、字体和音效均位于 `merged_ui/assets/`；
+
+* 原生宿主与凭据提供程序之间通过命名管道通信；
+
+* 详细的页面事件与结构说明见 [merged\_ui/README.md](merged_ui/README.md)。
+
+## 第三方资源与许可
+
+本项目**源代码**基于 MIT License 开源，详见 [LICENSE](LICENSE)。
+
+但以下内容**不属于 MIT 许可范围**：
+
+
+
+* `merged_ui/assets/` 中的 Phigros 游戏图片、字体及相关素材资源，版权归南京鸽游网络有限公司所有；
+
+* 其他图标及第三方组件遵循各自原始许可；
+
+* 游戏名称、角色、视觉设定等相关权利归南京鸽游网络有限公司所有。
+
+本项目为非官方粉丝项目，仅用于个人学习、研究与界面复原展示，不得用于商业用途。第三方资源的详细说明与许可见 [THIRD\_PARTY\_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 致谢
+
+
+
+* 南京鸽游网络有限公司：Phigros 原作及视觉设定；
+
+* Chromium Embedded Framework（CEF）：全屏网页宿主能力；
+
+* 所有开源工具的作者。
+
+## 声明
+
+
+
+* 本项目不是 Phigros 官方项目，也未获得官方认可或授权；
+
+* 修改 Windows 登录界面存在一定系统风险，请自行评估并在虚拟机中测试备份；
+
+* 使用本项目即表示你了解并自行承担相关风险。
