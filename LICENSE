@@ -19,15 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Scope note:
-
-This MIT License applies only to the original source code, scripts and page
-logic created by the project author.
-
-Third-party assets, including Phigros game images, fonts, audio and other
-related materials under `merged_ui/assets/`, are NOT covered by this license.
-Their copyrights remain with Nanjing Geyou Network Co., Ltd. and their
-respective rights holders. See `THIRD_PARTY_NOTICES.md` for details.
