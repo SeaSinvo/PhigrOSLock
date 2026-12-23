@@ -43,6 +43,20 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 
 如果自定义界面无法使用，可以点击界面左上角的返回按钮，或按 `Esc` / `F12` / `Alt+F4` 退回原生登录界面。
 
+## 配置文件
+
+配置文件固定为**安装根目录下的 `config.ini`**，也就是与 `install.bat`、`uninstall.bat` 同目录的文件；它不会被复制到其他位置，修改后下次锁屏 / 登录触发即生效，无需重装或重启服务。日志、缓存等运行数据仍放在 `C:\ProgramData\PhigrOSCP`。
+
+可配置项包括：
+
+* 启动与接管：`ui.enabled`、`ui.openMode`、`cover.enabled`、`cover.timeoutMs`
+* 登录与头像：`login.allowedUsers`、`login.defaultUser`、`login.avatarSource`、`login.avatarPath`
+* 鼠标视差：`ui.parallax.enabled`、`ui.parallax.mapDepth`、`ui.parallax.password.bg / grid / title / side`
+* 音频：`audio.enabled`、`audio.bgmEnabled`、`audio.bgmVolume`、`audio.sfxVolume`、`audio.passwordLowpassHz`
+* 性能与日志：`performance.fps`（默认 30，支持自定义正整数）、`debug.logLevel`、`debug.logKeepDays`
+
+配置模板和完整注释见仓库 `installer/config.ini`。配置文件权限与其他安装文件相同，所有用户均可修改；如果配置文件不存在或某项值非法，会自动使用默认值。
+
 ## 工作原理
 
 项目由四个部分组成：
@@ -142,8 +156,6 @@ merged_ui/index.html
 
 * `?pw=1`：跳过点击，直接打开密码输入页；
 
-* `?lite=1`：启用低帧率模式（适合虚拟机）；
-
 * `?instant=1`：跳过开场动画，直接显示终帧。
 
 页面资源和事件说明见 [merged\_ui/README.md](merged_ui/README.md)。
@@ -207,7 +219,7 @@ payload/
 └─ merged_ui/                   # index.html 与 assets/
 ```
 
-安装脚本 `installer/install.bat` 会以自身所在目录为安装根目录进行部署。
+安装脚本 `installer/install.bat` 会以自身所在目录为安装根目录进行部署。打包时请把 `installer/config.ini` 放在与 `install.bat` 同级目录；安装后运行时直接读取这个位置的 `config.ini`，不会复制到 ProgramData。
 
 ### 重新打包页面资源
 

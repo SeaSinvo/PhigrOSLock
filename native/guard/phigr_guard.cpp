@@ -11,6 +11,7 @@
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <string>
+#include "../common/phigr_config.h"
 
 static const wchar_t* kLogPath = L"C:\\ProgramData\\PhigrOSCP\\guard.log";
 static const wchar_t* kCoverClass = L"PhigrOSGuardWnd";
@@ -40,7 +41,32 @@ static bool g_inLock = false;
 static bool g_lockArmed = false;   // 收到 WTS_SESSION_LOCK / LOGOFF 后置位：下一次解锁/登录界面立即遮挡（不等 CP 事件，消除 Win+L 漏帧）
 static bool g_sessionHostSeen = false;   // 本次锁屏/登录会话里自定义宿主已经显示过：之后宿主再消失（ESC/Alt+F4/被杀/退出）绝不再盖黑幕
 static const wchar_t* kUnlockEvtName = L"Local\\PhigrOS_UnlockCover";
+static std::wstring GuardConfigPath()
+{
+    wchar_t p[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, p, MAX_PATH);
+    std::wstring s = p;
+    size_t a = s.find_last_of(L"\\/");
+    if (a == std::wstring::npos) return L"config.ini";
+    s = s.substr(0, a);                 // <root>\cef
+    size_t b = s.find_last_of(L"\\/");
+    if (b == std::wstring::npos) return s + L"\\config.ini";
+    return s.substr(0, b) + L"\\config.ini";   // <root>\config.ini（与 install.bat 同目录）
+}
+static PhigrConfig LoadGuardConfig()
+{
+    std::wstring cp = GuardConfigPath();
+    return PhigrConfig::Load(cp.c_str());
+}
+
 static const wchar_t* kBootDoneFlag = L"C:\\ProgramData\\PhigrOSCP\\boot_guard.done";
+static PhigrConfig g_cfg = LoadGuardConfig();   // 每次锁屏/注销事件及启动时重读
+
+static void ReloadGuardCfg(const wchar_t* why)
+{
+    g_cfg = LoadGuardConfig();
+    LogGuard(L"guard: config reload (%s) ui=%d cover=%d timeout=%dms", why, (int)g_cfg.uiEnabled, (int)g_cfg.coverEnabled, g_cfg.coverTimeoutMs);
+}
 
 static void MarkBootDone(bool* bootDone, const wchar_t* why)
 {
@@ -103,12 +129,14 @@ static LRESULT CALLBACK GuardWndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         // 只对“会话锁定 / 注销回登录界面”预置遮挡；Ctrl+Alt+Del 安全选项、UAC 不产生这些会话事件，不会被干扰
         if (w == WTS_SESSION_LOCK)
         {
+            ReloadGuardCfg(L"lock");
             g_lockArmed = true;
             g_sessionHostSeen = false;
             LogGuard(L"guard: session LOCK -> arm unlock cover");
         }
         else if (w == WTS_SESSION_LOGOFF)
         {
+            ReloadGuardCfg(L"logoff");
             g_lockArmed = true;
             g_sessionHostSeen = false;
             LogGuard(L"guard: session LOGOFF -> arm login cover");
@@ -139,6 +167,7 @@ static LRESULT CALLBACK GuardWndProc(HWND h, UINT m, WPARAM w, LPARAM l)
 static int GuardMain()
 {
     LogGuard(L"guard: start (session=%lu tid=%lu)", (unsigned long)WTSGetActiveConsoleSessionId(), GetCurrentThreadId());
+    ReloadGuardCfg(L"start");
     WNDCLASSW wc = {};
     wc.lpfnWndProc = GuardWndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -197,7 +226,7 @@ static int GuardMain()
         }
         bool evtSet = UnlockEventSet();
         bool consent = inLock && ForegroundIsConsent();
-        bool allow = inLock && !hostVisible && !consent && !g_sessionHostSeen && (!bootDone || evtSet || g_lockArmed);
+        bool allow = g_cfg.uiEnabled && g_cfg.coverEnabled && PhigrConfig::AllowedIsAll(g_cfg) && inLock && !hostVisible && !consent && !g_sessionHostSeen && (!bootDone || evtSet || g_lockArmed);
         if (!allow)
         {
             if (coverShowing)
@@ -217,11 +246,11 @@ static int GuardMain()
                 coverStart = now;
                 if (bootDone) LogGuard(L"guard: unlock cover armed (evt=%d armed=%d, host not ready)", (int)evtSet, (int)g_lockArmed);
             }
-            if (!timedOut && now - coverStart > 120000)
+            if (!timedOut && now - coverStart > (ULONGLONG)g_cfg.coverTimeoutMs)
             {
                 timedOut = true;
                 if (coverShowing) { ShowWindow(g_wnd, SW_HIDE); coverShowing = false; }
-                LogGuard(L"guard: cover timeout 120s (host never appeared) -> reveal native UI");
+                LogGuard(L"guard: cover timeout %dms (host never appeared) -> reveal native UI", g_cfg.coverTimeoutMs);
             }
             if (!timedOut)
             {

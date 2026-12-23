@@ -30,6 +30,10 @@ static HWND g_hwnd = nullptr;
 static int g_w = 0, g_h = 0;
 static std::wstring g_url;
 static std::wstring g_udf;
+static int g_fps = 30;
+static std::wstring g_avatarSource = L"windows";
+static std::wstring g_avatarPath;
+static int g_logLevel = 1;   // 0 debug / 1 info / 2 warn / 3 error
 static CefRefPtr<CefBrowser> g_browser;
 static std::vector<unsigned char> g_frame;
 static int g_fw = 0, g_fh = 0;
@@ -143,6 +147,12 @@ static void Log(const wchar_t* fmt, ...)
     va_end(ap);
     if (m < 0) m = 0;
     n += m; if (n > 2000) n = 2000;
+    if (g_logLevel >= 2)
+    {
+        if (!wcsstr(buf, L"FAILED") && !wcsstr(buf, L"failed") && !wcsstr(buf, L"error") &&
+            !wcsstr(buf, L"err=") && !wcsstr(buf, L"timeout") && !wcsstr(buf, L"slow"))
+            return;
+    }
     buf[n++] = L'\n';
     char u8[8192];
     int len = WideCharToMultiByte(CP_UTF8, 0, buf, n, u8, sizeof(u8), nullptr, nullptr);
@@ -543,9 +553,9 @@ static void InjectHostJs()
         L"window.PhigrHost={submit:function(p){console.log('PHIGR_MSG '+JSON.stringify({type:'submit',password:String(p)}));},"
         L"event:function(n){console.log('PHIGR_MSG '+JSON.stringify({type:'event',name:String(n)}));}};"
         L"console.log('PHIGR_MSG '+JSON.stringify({type:'host-ready'})); })();"
-        L"(function(){ function vt(){ if(document.getElementById('phigr-lite-css'))return; var st=document.createElement('style'); st.id='phigr-lite-css';"
+        L"(function(){ function vt(){ if(document.getElementById('phigr-perf-css'))return; var st=document.createElement('style'); st.id='phigr-perf-css';"
         L"st.textContent='*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}'; (document.head||document.documentElement).appendChild(st); }"
-        L"var t=setInterval(function(){ try{ vt(); if(document.getElementById('phigr-lite-css')) clearInterval(t);}catch(e){} }, 50); setTimeout(function(){clearInterval(t);}, 15000); })();";
+        L"var t=setInterval(function(){ try{ vt(); if(document.getElementById('phigr-perf-css')) clearInterval(t);}catch(e){} }, 50); setTimeout(function(){clearInterval(t);}, 15000); })();";
     Log(L"InjectHostJs");
     ULONGLONG t0 = GetTickCount64();
     g_browser->GetMainFrame()->ExecuteJavaScript(js, g_browser->GetMainFrame()->GetURL(), 0);
@@ -695,6 +705,26 @@ static std::wstring ResolveUserSid(const std::wstring& userName)
 
 static std::wstring BuildUserPictureDataUri()
 {
+    if (g_avatarSource == L"placeholder") { Log(L"userpic: source=placeholder -> keep page default"); return L""; }
+    if (g_avatarSource == L"custom")
+    {
+        std::vector<unsigned char> data;
+        if (!g_avatarPath.empty() && ReadWholeFileW(g_avatarPath, data))
+        {
+            const wchar_t* mime = ImageMimeOf(data);
+            if (mime)
+            {
+                std::string b64 = Base64OfBytes(data);
+                std::wstring uri = L"data:"; uri += mime; uri += L";base64,";
+                uri += std::wstring(b64.begin(), b64.end());
+                Log(L"userpic: custom %s (%lu bytes)", g_avatarPath.c_str(), (unsigned long)data.size());
+                return uri;
+            }
+            Log(L"userpic: custom unsupported format %s", g_avatarPath.c_str());
+        }
+        else Log(L"userpic: custom path unreadable %s -> fallback placeholder", g_avatarPath.c_str());
+        return L"";
+    }
     if (g_userName.empty()) { Log(L"userpic: no --user given, keep page default"); return L""; }
     std::vector<std::wstring> cands;
     std::wstring sidStr, profileDir;
@@ -1012,7 +1042,7 @@ public:
         wi.SetAsWindowless(0);
         CefBrowserSettings bs;
         bs.background_color = CefColorSetARGB(255, 0, 0, 0);
-        bs.windowless_frame_rate = 20; // 锁屏 UI 限帧：软件渲染下 15fps 足够，显著降低 CPU 占用
+        bs.windowless_frame_rate = g_fps; // 目标帧率由配置 performance.fps 决定（默认 30），与页面 rAF 节流一致
         ULONGLONG tc = GetTickCount64();
         bool ok = CefBrowserHost::CreateBrowser(wi, new Client(g_rh), g_url, bs, nullptr, nullptr);
         Log(L"CreateBrowser ok=%d in %llums", ok ? 1 : 0, GetTickCount64() - tc);
@@ -1376,6 +1406,23 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int)
     g_udf = getArg(L"--udf=");
     g_userName = getArg(L"--user=");   // CP 传入的默认登录用户名（用于读取该用户的 Windows 账户头像）
     while (!g_userName.empty() && (g_userName.back() == L'"' || g_userName.back() == L' ')) g_userName.pop_back();   // 防止 --user 是整段带引号参数的末尾
+    {
+        std::wstring fpsS = getArg(L"--fps=");
+        if (!fpsS.empty()) { int v = _wtoi(fpsS.c_str()); if (v < 1) v = 1; if (v > 240) v = 240; g_fps = v; }
+        std::wstring as = getArg(L"--avatar-source=");
+        while (!as.empty() && (as.back() == L'"' || as.back() == L' ')) as.pop_back();
+        for (size_t i = 0; i < as.size(); ++i) as[i] = (wchar_t)towlower(as[i]);
+        if (as == L"windows" || as == L"custom" || as == L"placeholder") g_avatarSource = as;
+        g_avatarPath = getArg(L"--avatar-path=");
+        while (!g_avatarPath.empty() && (g_avatarPath.back() == L'"' || g_avatarPath.back() == L' ')) g_avatarPath.pop_back();
+        std::wstring ll = getArg(L"--log-level=");
+        while (!ll.empty() && (ll.back() == L'"' || ll.back() == L' ')) ll.pop_back();
+        for (size_t i = 0; i < ll.size(); ++i) ll[i] = (wchar_t)towlower(ll[i]);
+        if (ll == L"debug") g_logLevel = 0;
+        else if (ll == L"warn") g_logLevel = 2;
+        else if (ll == L"error") g_logLevel = 3;
+        else g_logLevel = 1;
+    }
     std::wstring sec = getArg(L"--sec=");
     if (!sec.empty()) g_durMs = (ULONGLONG)wcstol(sec.c_str(), nullptr, 10) * 1000;
     if (g_udf.empty()) g_udf = L"C:\\ProgramData\\PhigrOSCP\\cef_udf";

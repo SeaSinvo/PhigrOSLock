@@ -38,6 +38,7 @@
 #include <cstdarg>
 #include <ctime>
 #include <cstdlib>
+#include "../../common/phigr_config.h"
 
 static HINSTANCE g_hInst = nullptr;
 
@@ -61,6 +62,16 @@ static std::wstring GetInstallRootPath()
         root = (pos == std::wstring::npos) ? dir : dir.substr(0, pos);   // <root>
     }
     return root;
+}
+
+// 运行配置固定放在安装根目录（与 install.bat / uninstall.bat 同目录），不移植到 ProgramData
+static std::wstring GetRuntimeConfigPath()
+{
+    return GetInstallRootPath() + L"\\config.ini";
+}
+static PhigrConfig LoadRuntimeConfig()
+{
+    return PhigrConfig::Load(GetRuntimeConfigPath().c_str());
 }
 
 // 把任意本地路径转成 file:/// URL（UTF-8 + 百分号编码空格/中文等），保证解压到任意目录都能加载页面
@@ -88,6 +99,9 @@ static std::wstring LocalPathToFileUrl(const std::wstring& path)
 
 // ---------------------------------------------------------------------------
 // 诊断日志：C:\ProgramData\PhigrOSCP\cp.log（UTF-8），LogonUI 里没法看控制台
+static int g_cpLogLevel = 1;   // 0 debug / 1 info / 2 warn / 3 error
+static int g_coverTimeoutMs = 120000;
+
 static void LogCp(const wchar_t* fmt, ...)
 {
     CreateDirectoryW(L"C:\\ProgramData\\PhigrOSCP", nullptr);
@@ -100,12 +114,43 @@ static void LogCp(const wchar_t* fmt, ...)
     va_end(ap);
     if (m < 0) m = 0;
     n += m; if (n > 1000) n = 1000;
+    if (g_cpLogLevel >= 2)
+    {
+        if (!wcsstr(buf, L"FAILED") && !wcsstr(buf, L"failed") && !wcsstr(buf, L"error") &&
+            !wcsstr(buf, L"err=") && !wcsstr(buf, L"timeout") && !wcsstr(buf, L"slow"))
+        {
+            if (g_cpLogLevel >= 3 || !wcsstr(buf, L"timeout")) return;
+        }
+    }
     buf[n++] = L'\n';
     char u8[4096];
     int len = WideCharToMultiByte(CP_UTF8, 0, buf, n, u8, sizeof(u8), nullptr, nullptr);
     HANDLE h = CreateFileW(L"C:\\ProgramData\\PhigrOSCP\\cp.log", FILE_APPEND_DATA,
                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, u8, len, &w, nullptr); CloseHandle(h); }
+}
+
+// 按 debug.logKeepDays 清理过期日志（只删 *.log，不碰 config.ini 等文件；0=不清理）
+static void CleanupOldLogs(int keepDays)
+{
+    if (keepDays <= 0) return;
+    ULONGLONG nowFt = 0;
+    GetSystemTimeAsFileTime((FILETIME*)&nowFt);
+    ULONGLONG cutoff = (ULONGLONG)keepDays * 24ULL * 3600ULL * 10000000ULL;
+    if (nowFt <= cutoff) return;
+    cutoff = nowFt - cutoff;
+    WIN32_FIND_DATAW fd{};
+    HANDLE ff = FindFirstFileW(L"C:\\ProgramData\\PhigrOSCP\\*.log", &fd);
+    if (ff == INVALID_HANDLE_VALUE) return;
+    do {
+        ULONGLONG ft = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+        if (ft < cutoff)
+        {
+            std::wstring p = L"C:\\ProgramData\\PhigrOSCP\\" + std::wstring(fd.cFileName);
+            DeleteFileW(p.c_str());
+        }
+    } while (FindNextFileW(ff, &fd));
+    FindClose(ff);
 }
 
 static void BridgeWriteLine(const std::wstring& line);
@@ -229,9 +274,9 @@ static LRESULT CALLBACK InProcCoverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
                     DestroyWindow(hwnd);
                 }
             }
-            else if (now - g_inprocCoverTick > 120000)
+            else if (now - g_inprocCoverTick > (ULONGLONG)g_coverTimeoutMs)
             {
-                LogCp(L"InProcCover: timeout 120s -> exit");
+                LogCp(L"InProcCover: timeout %dms -> exit", g_coverTimeoutMs);
                 DestroyWindow(hwnd);
             }
             return 0;
@@ -292,6 +337,23 @@ static DWORD WINAPI InProcCoverThread(LPVOID)
 
 static void StartInProcCoverIfLogonUI(HINSTANCE hinst)
 {
+    PhigrConfig cfg = LoadRuntimeConfig();
+    g_cpLogLevel = PhigrConfig::LogLevelNum(cfg.logLevel);
+    g_coverTimeoutMs = cfg.coverTimeoutMs;
+    if (!cfg.uiEnabled || !cfg.coverEnabled || cfg.coverTimeoutMs <= 0)
+    {
+        LogCp(L"InProcCover: skipped by config (ui=%d cover=%d)", (int)cfg.uiEnabled, (int)cfg.coverEnabled);
+        return;
+    }
+    if (!PhigrConfig::AllowedIsAll(cfg))
+    {
+        std::wstring u = !cfg.defaultUser.empty() ? cfg.defaultUser : g_userName;
+        if (u.empty() || !PhigrConfig::UserAllowed(cfg, u))
+        {
+            LogCp(L"InProcCover: skipped (user not verified / not in allowedUsers yet)");
+            return;
+        }
+    }
     wchar_t exePath[MAX_PATH] = { 0 };
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
     const wchar_t* base = wcsrchr(exePath, L'\\');
@@ -314,6 +376,17 @@ static void StartInProcCoverIfLogonUI(HINSTANCE hinst)
 static volatile LONG g_coverLaunched = 0;
 static void LaunchCover()
 {
+    {
+        PhigrConfig cfg = LoadRuntimeConfig();
+        g_cpLogLevel = PhigrConfig::LogLevelNum(cfg.logLevel);
+        g_coverTimeoutMs = cfg.coverTimeoutMs;
+        if (!cfg.uiEnabled || !cfg.coverEnabled) return;
+        if (!PhigrConfig::AllowedIsAll(cfg))
+        {
+            std::wstring u = !cfg.defaultUser.empty() ? cfg.defaultUser : g_userName;
+            if (u.empty() || !PhigrConfig::UserAllowed(cfg, u)) return;
+        }
+    }
     if (InterlockedCompareExchange(&g_coverLaunched, 1, 0) != 0) return;
     LONG st = InterlockedCompareExchange(&g_inprocCoverState, 0, 0);
     if (st == 1 || st == 2)
@@ -355,6 +428,13 @@ static void LaunchCover()
 
 static void LaunchProbe()
 {
+    PhigrConfig cfg = LoadRuntimeConfig();
+    g_cpLogLevel = PhigrConfig::LogLevelNum(cfg.logLevel);
+    g_coverTimeoutMs = cfg.coverTimeoutMs;
+    CleanupOldLogs(cfg.logKeepDays);
+    LogCp(L"LaunchProbe: cfg ui=%d open=%s cover=%d coverTimeout=%d fps=%d avatar=%s user=%s allowed=%s",
+          (int)cfg.uiEnabled, cfg.openMode.c_str(), (int)cfg.coverEnabled, cfg.coverTimeoutMs, cfg.fps,
+          cfg.avatarSource.c_str(), cfg.defaultUser.c_str(), cfg.allowedUsers.c_str());
     // 刚 accept（登录成功窗口期）绝不拉起：此时输入桌面可能已切到用户桌面，拉起来的宿主会盖在桌面上
     // 本 LogonUI 进程内一旦发生过 accept（登录成功），本次锁屏会话已结束：绝不再拉起新宿主
     DWORD la = (DWORD)InterlockedCompareExchange(&g_lastAcceptTick, 0, 0);
@@ -366,6 +446,17 @@ static void LaunchProbe()
     if (InterlockedCompareExchange(&g_exitToNative, 0, 0))
     {
         LogCp(L"LaunchProbe: skipped (user chose native UI this lock session)");
+        return;
+    }
+    if (!cfg.uiEnabled)
+    {
+        LogCp(L"LaunchProbe: disabled by config ui.enabled=false");
+        return;
+    }
+    std::wstring effUser = !cfg.defaultUser.empty() ? cfg.defaultUser : (g_userName.empty() ? ReadDefaultUserName() : g_userName);
+    if (!PhigrConfig::UserAllowed(cfg, effUser))
+    {
+        LogCp(L"LaunchProbe: user %s not in login.allowedUsers -> native UI", effUser.c_str());
         return;
     }
     if (ProbeAlive())
@@ -388,9 +479,16 @@ static void LaunchProbe()
     }
     // v36c：进入真正的解锁/登录 UI 阶段才启动黑幕（进程内 + 通知外部守卫）；
     // 不再在 DllMain 无条件显示，避免 Ctrl+Alt+Del 安全选项界面/其它 Winlogon 桌面被盖黑。
-    StartInProcCoverIfLogonUI(g_hInst);
-    LaunchCover();       // 先盖黑幕（若进程内黑幕不可用则用外部 phigr_cover.exe）
-    UnlockCoverSignal(true);
+    if (cfg.coverEnabled)
+    {
+        StartInProcCoverIfLogonUI(g_hInst);
+        LaunchCover();       // 先盖黑幕（若进程内黑幕不可用则用外部 phigr_cover.exe）
+        UnlockCoverSignal(true);
+    }
+    else
+    {
+        LogCp(L"LaunchProbe: cover disabled by config (no early cover / unlock event)");
+    }
 
     std::wstring root = GetInstallRootPath();
     std::wstring cef = root + L"\\cef\\phigr_ui.exe";
@@ -400,12 +498,24 @@ static void LaunchProbe()
     {
         // CEF 离屏宿主（OSR + GDI 贴屏）：在 Winlogon 安全桌面承载 SaturnOS 登录界面
         exe = cef;
-        cmd = L"\"" + exe + L"\" --sec=0 --url=" + LocalPathToFileUrl(root + L"\\merged_ui\\index.html") + L"?lite=1 --udf=C:\\ProgramData\\PhigrOSCP\\cef_udf5";
+        wchar_t qbuf[512];
+        _snwprintf_s(qbuf, _TRUNCATE,
+            L"fps=%d&par=%d&pmap=%d&pbg=%d&pgrid=%d&ptitle=%d&pside=%d&aud=%d&bgm=%d&bgmv=%.3f&sfxv=%.3f&lp=%d",
+            cfg.fps, cfg.parallaxEnabled ? 1 : 0, cfg.mapDepth, cfg.pBg, cfg.pGrid, cfg.pTitle, cfg.pSide,
+            cfg.audioEnabled ? 1 : 0, cfg.bgmEnabled ? 1 : 0, cfg.bgmVolume, cfg.sfxVolume, cfg.passwordLowpassHz);
+        std::wstring url = LocalPathToFileUrl(root + L"\\merged_ui\\index.html") + L"?";
+        if (cfg.openMode == L"password") url += L"pw=1&";
+        url += qbuf;
+        cmd = L"\"" + exe + L"\" --sec=0 --url=" + url + L" --udf=C:\\ProgramData\\PhigrOSCP\\cef_udf5";
+        cmd += L" --fps=" + std::to_wstring(cfg.fps);
+        cmd += L" --avatar-source=" + cfg.avatarSource;
+        if (!cfg.avatarPath.empty()) cmd += L" --avatar-path=\"" + cfg.avatarPath + L"\"";
+        cmd += L" --log-level=" + cfg.logLevel;
+        cmd += L" --log-keep-days=" + std::to_wstring(cfg.logKeepDays);
         {
             // 把登录用户名传给宿主：宿主（SYSTEM）据此读取该用户的 Windows 账户头像显示到页面中央六边形。
             // 本机 Winlogon\DefaultUserName 可能没配（单账户磁贴登录）→ 优先用 SetUserArray 选中的 g_userName
-            std::wstring uname = g_userName.empty() ? ReadDefaultUserName() : g_userName;
-            if (!uname.empty()) cmd += L" --user=\"" + uname + L"\"";
+            if (!effUser.empty()) cmd += L" --user=\"" + effUser + L"\"";
         }
     }
     else if (GetFileAttributesW(wv.c_str()) != INVALID_FILE_ATTRIBUTES)
@@ -662,7 +772,7 @@ public:
         if (ppwszOptionalStatusText) *ppwszOptionalStatusText = nullptr;
         if (pcpsiOptionalStatusIcon) *pcpsiOptionalStatusIcon = CPSI_NONE;
 
-        if (_password.empty()) { LogCp(L"GetSerialization: empty password"); return S_OK; }
+        // 空密码也必须提交给 Windows（无密码账户可登录）
 
         // 用户名 / 域名：优先用 LogonUI 给的限定名（MACHINE\用户），拆成 domain + user
         std::wstring user = !_username.empty() ? _username : g_userName;
@@ -892,13 +1002,7 @@ static DWORD WINAPI PreVerifyThread(LPVOID param)
     std::wstring pwd = pp ? *pp : L"";
     delete pp;
 
-    // 空密码不送 LogonUI（否则一样会进错误确认态），直接判错
-    if (pwd.empty())
-    {
-        LogCp(L"PreVerify: empty password -> wrong");
-        BridgeWriteLine(L"VERDICT wrong");
-        return 0;
-    }
+    // 空密码也允许进入 Windows 校验（无密码账户必须能登录）；是否通过由 LogonUI 判定
     // 同一时刻只跑一个预校验；占用期间重复的 submit 直接丢弃（8s 未回调视为超时，允许重新提交）
     LONG busy = InterlockedCompareExchange(&g_verifyBusy, 0, 0);
     if (busy && (DWORD)(GetTickCount() - (DWORD)busy) < 8000)
@@ -912,13 +1016,16 @@ static DWORD WINAPI PreVerifyThread(LPVOID param)
         if (la && (DWORD)(GetTickCount() - la) < 4000) { InterlockedExchange(&g_verifyBusy, 0); return 0; } // 刚 accept，别再送
         std::wstring user = g_userName.empty() ? ReadDefaultUserName() : g_userName;
         if (user.empty()) user = L".";
+        // 空密码也先走 LogonUserW 预校验：
+        //   - 无密码账户：空密码 LogonUser 成功 → 再提交给 LogonUI 完成登录；
+        //   - 有密码账户却提交空密码：这里直接判错，绝不送进 LogonUI，避免 LogonUI 进入“密码错误请重试”确认态导致页面无法继续输入。
         EnableTcbPrivilegeOnce();
         HANDLE hTok = nullptr;
         ULONGLONG t0 = GetTickCount64();
         BOOL ok = LogonUserW(user.c_str(), L".", pwd.c_str(), LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, &hTok);
         DWORD err = ok ? 0 : GetLastError();
         if (hTok) CloseHandle(hTok);
-        LogCp(L"PreVerify: LogonUser(%s) ok=%d err=%lu in %llums", user.c_str(), (int)ok, err, GetTickCount64() - t0);
+        LogCp(L"PreVerify: LogonUser(%s, pwdLen=%u) ok=%d err=%lu in %llums", user.c_str(), (unsigned)pwd.size(), (int)ok, err, GetTickCount64() - t0);
         // 仅当明确是“用户名或密码错误”类失败才直接判错；其它错误（权限/策略等）保守起见仍交 LogonUI 处理
         if (!ok && err != ERROR_LOGON_FAILURE && err != ERROR_ACCOUNT_DISABLED && err != ERROR_ACCOUNT_LOCKED_OUT)
         {
@@ -970,17 +1077,9 @@ static void BridgeOnHostLine(const std::wstring& line)
     if (type == L"submit")
     {
         std::wstring pwd = JsonGetString(json, L"password");
-        // 去重：1.2s 内连按 Enter / 双击造成的同一密码重复 submit 只处理一次
-        static DWORD s_lastSubmitTick = 0;
-        static std::wstring s_lastSubmitPwd;
-        DWORD nowTick = GetTickCount();
-        if (pwd == s_lastSubmitPwd && s_lastSubmitTick && (DWORD)(nowTick - s_lastSubmitTick) < 1200)
-        {
-            LogCp(L"Bridge: duplicate submit ignored (same pwd within 1.2s)");
-            return;
-        }
-        s_lastSubmitTick = nowTick; s_lastSubmitPwd = pwd;
-        // 不再直接把密码送进 LogonUI：先走 PreVerifyThread 本地预校验，错了不触发 LogonUI 错误确认态
+        // 不再做时间窗去重：允许用户连续按 Enter 反复提交（每次独立按键都会得到反馈）；
+        // 同一次点击/回车由页面侧保证只触发一次 submit。
+        // 不直接把密码送进 LogonUI：先走 PreVerifyThread 本地预校验，错了不触发 LogonUI 错误确认态
         HANDLE vt = CreateThread(nullptr, 0, PreVerifyThread, new std::wstring(pwd), 0, nullptr);
         if (vt) CloseHandle(vt);
         else LogCp(L"Bridge: CreateThread(PreVerifyThread) failed err=%lu", GetLastError());
@@ -1120,6 +1219,11 @@ static DWORD WINAPI ProbeKeeperThread(LPVOID)
             continue;
         }
         if (g_hProbe) { CloseHandle(g_hProbe); g_hProbe = nullptr; g_dwProbePid = 0; }
+        {
+            PhigrConfig cfg = LoadRuntimeConfig();
+            std::wstring u = !cfg.defaultUser.empty() ? cfg.defaultUser : (g_userName.empty() ? ReadDefaultUserName() : g_userName);
+            if (!cfg.uiEnabled || !PhigrConfig::UserAllowed(cfg, u)) continue;   // 配置禁用/账户不在白名单：不重拉
+        }
         DWORD last = (DWORD)InterlockedCompareExchange(&g_lastAcceptTick, 0, 0);
         if (last && (DWORD)(GetTickCount() - last) < 5000) continue; // 刚 accept 成功，LogonUI 收尾中
         LONG n = InterlockedIncrement(&g_retryCount);
@@ -1244,8 +1348,10 @@ public:
                 u->Release();
             }
         }
+        PhigrConfig cfg = LoadRuntimeConfig();
+        if (!cfg.defaultUser.empty()) { g_userName = cfg.defaultUser; g_qualifiedUserName.clear(); }   // 配置文件指定默认账户时优先使用
         if (g_userName.empty()) g_userName = ReadDefaultUserName();
-        LogCp(L"SetUserArray -> chosen user=%s", g_userName.c_str());
+        LogCp(L"SetUserArray -> chosen user=%s (cfg default=%s)", g_userName.c_str(), cfg.defaultUser.c_str());
         if (_cred && !g_userName.empty()) _cred->SetUsername(g_userName);
         return S_OK;
     }
@@ -1384,7 +1490,12 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID)
         InterlockedIncrement(&g_cDllRef);
         // v36h：只在本次开机首次 LogonUI 加载时于 DllMain 立刻起进程内黑幕（早于原生登录页首帧）；
         // 宿主窗口可见后写 boot_cover.id，同一次开机的 Win+L / 注销 / Ctrl+Alt+Del / UAC 都不再触发，由 guard 按锁屏事件遮挡。
-        if (EarlyCoverNeeded()) StartInProcCoverIfLogonUI(hinst);
+        {
+            PhigrConfig cfg = LoadRuntimeConfig();
+            g_cpLogLevel = PhigrConfig::LogLevelNum(cfg.logLevel);
+            g_coverTimeoutMs = cfg.coverTimeoutMs;
+            if (cfg.uiEnabled && cfg.coverEnabled && PhigrConfig::AllowedIsAll(cfg) && EarlyCoverNeeded()) StartInProcCoverIfLogonUI(hinst);
+        }
     }
     else if (reason == DLL_PROCESS_DETACH) { InterlockedDecrement(&g_cDllRef); }
     return TRUE;

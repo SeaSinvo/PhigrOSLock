@@ -46,6 +46,7 @@ if errorlevel 1 ( echo [错误] 界面文件复制失败，请检查磁盘空间
 copy /Y "%PAYLOAD%\cp_probe\PhigrOSCredentialProvider.dll" "%BASE%\cp_probe\" >nul
 copy /Y "%PAYLOAD%\cp_probe\probe.on" "%BASE%\cp_probe\" >nul
 if not exist "C:\ProgramData\PhigrOSCP" mkdir "C:\ProgramData\PhigrOSCP"
+if not exist "%BASE%\config.ini" if exist "%PAYLOAD%\config.ini" copy /Y "%PAYLOAD%\config.ini" "%BASE%\config.ini" >nul
 
 echo [3/7] 正在启用自定义登录界面...
 set "CLSID={B7A3E1C2-9D4F-4E6A-A1B2-3C4D5E6F7081}"
