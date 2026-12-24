@@ -3,13 +3,13 @@
 > 基于 Phigros 视觉风格的 Windows 自定义登录界面
 > 作者：b 站 SeaSinvo
 
-PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第九章风格的界面复原为可交互的 HTML 页面，并通过 Windows 凭据提供程序与 CEF 全屏宿主接管 Windows 10 的登录画面。
+PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第九章风格的界面复原为可交互的 HTML 页面，并通过 Windows 凭据提供程序与 CEF 全屏宿主接管 Windows 10 / Windows 11 的登录画面。
 
 > **实现方式说明：**
 > 本项目不修改 Windows 原生登录界面的文件或界面内容，也不替换系统自带的 LogonUI；自定义界面以独立全屏置顶窗口的形式覆盖在原生登录界面之上。登录验证仍由 Windows 原生凭据流程完成。
 > 本项目与 Phigros 官方及南京鸽游网络有限公司无关。游戏图片、字体及相关素材资源的版权归南京鸽游网络有限公司所有，请勿用于商业用途。
 
-> **系统兼容性说明：** 本项目目前仅在 Windows 10 上完成测试，尚未在 Windows 11 或其他 Windows 版本上进行适配与验证，无法保证在 Windows 11 上正常运行；其他系统请自行测试并谨慎使用。
+> **系统兼容性说明：** 已在 Windows 10 和 Windows 11 上完成密码登录测试；Windows 11 的本地账户与微软账户（MSA）密码登录已支持（微软账户通过对应的本地 SAM 账户离线预校验后完成登录）。暂不支持 PIN 登录，其他 Windows 版本尚未验证，请谨慎使用。
 
 > **运行库说明：** 安装包已内置 `vcruntime140.dll`、`vcruntime140_1.dll`、`msvcp140.dll`（VC++ 2015–2022 x64 运行库），随 `cef` 目录应用本地部署，新系统无需额外安装 VC++ 运行库。
 
@@ -43,7 +43,7 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 
 `uninstall.bat` 会停止相关服务、移除凭据提供程序与保护服务、恢复 Windows 默认锁屏 / 登录设置，并清理安装目录中的程序文件。
 
-如果自定义界面无法使用，可以点击界面左上角的返回按钮，或按 `Esc` / `F12` / `Alt+F4` 退回原生登录界面。
+如果自定义界面无法使用，可以点击界面左上角的返回按钮，或按 `Esc` / `F12` / `Alt+F4` 退回原生登录界面（需要使用 PIN 登录时也请这样退回原生界面）。
 
 ## 配置文件
 
@@ -52,7 +52,7 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 可配置项包括：
 
 * 启动与接管：`ui.enabled`、`ui.openMode`、`cover.enabled`、`cover.timeoutMs`
-* 登录与头像：`login.allowedUsers`、`login.defaultUser`、`login.avatarSource`、`login.avatarPath`
+* 登录与头像：`login.allowedUsers`、`login.defaultUser`、`login.avatarSource`、`login.avatarPath`、`login.hidePassword`（输入密码时是否用 `*` 隐藏，默认 `true`，设为 `false` 显示明文）
 * 鼠标视差：`ui.parallax.enabled`、`ui.parallax.mapDepth`、`ui.parallax.password.bg / grid / title / side`
 * 音频：`audio.enabled`、`audio.bgmEnabled`、`audio.bgmVolume`、`audio.sfxVolume`、`audio.passwordLowpassHz`
 * 性能与日志：`performance.fps`（默认 30，支持自定义正整数）、`debug.logLevel`、`debug.logKeepDays`
@@ -96,7 +96,7 @@ merged_ui/index.html
         └─ 返回 / Esc / F12 / Alt+F4 → 本次退回原生 LogonUI
 ```
 
-密码不会保存在页面或程序中：页面只负责收集输入并交给凭据提供程序，由 Windows 原生凭据流程校验。校验失败时只触发界面错误反馈，不会进入系统的错误确认状态；校验通过后，宿主保持在最上层播放开屏动画，直到系统切换到用户桌面。
+密码不会保存在页面或程序中：页面只负责收集输入并交给凭据提供程序，由 Windows 原生凭据流程校验。校验失败时只触发界面错误反馈，不会进入系统的错误确认状态；校验通过后，宿主保持在最上层播放开屏动画，直到系统切换到用户桌面。对于 Windows 11 的微软账户（MSA），凭据提供程序会先找到当前账户对应的本地 SAM 账户完成离线预校验，再把登录信息交给系统完成最终验证。
 
 ## 项目结构
 
@@ -168,7 +168,7 @@ merged_ui/index.html
 
 
 
-* Windows 10 x64
+* Windows 10 / Windows 11 x64
 
 * Visual Studio 2022 Build Tools（安装 “使用 C++ 的桌面开发” 工作负载）
 

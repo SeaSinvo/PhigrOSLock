@@ -27,6 +27,7 @@
 #include <credentialprovider.h>
 #include <shlwapi.h>
 #include <wincred.h>
+#include <sddl.h>
 #include <ntsecapi.h>
 #include <security.h>
 #include <sspi.h>
@@ -500,9 +501,10 @@ static void LaunchProbe()
         exe = cef;
         wchar_t qbuf[512];
         _snwprintf_s(qbuf, _TRUNCATE,
-            L"fps=%d&par=%d&pmap=%d&pbg=%d&pgrid=%d&ptitle=%d&pside=%d&aud=%d&bgm=%d&bgmv=%.3f&sfxv=%.3f&lp=%d",
+            L"fps=%d&par=%d&pmap=%d&pbg=%d&pgrid=%d&ptitle=%d&pside=%d&aud=%d&bgm=%d&bgmv=%.3f&sfxv=%.3f&lp=%d&hidepw=%d",
             cfg.fps, cfg.parallaxEnabled ? 1 : 0, cfg.mapDepth, cfg.pBg, cfg.pGrid, cfg.pTitle, cfg.pSide,
-            cfg.audioEnabled ? 1 : 0, cfg.bgmEnabled ? 1 : 0, cfg.bgmVolume, cfg.sfxVolume, cfg.passwordLowpassHz);
+            cfg.audioEnabled ? 1 : 0, cfg.bgmEnabled ? 1 : 0, cfg.bgmVolume, cfg.sfxVolume, cfg.passwordLowpassHz,
+            cfg.hidePassword ? 1 : 0);
         std::wstring url = LocalPathToFileUrl(root + L"\\merged_ui\\index.html") + L"?";
         if (cfg.openMode == L"password") url += L"pw=1&";
         url += qbuf;
@@ -567,23 +569,61 @@ static std::wstring CurrentDesktopName()
     return name;
 }
 
-// 获取 "Negotiate" 认证包 ID（等价于旧示例里的 RetrieveNegotiateAuthPackage 辅助函数）
-static HRESULT GetNegotiateAuthPackage(ULONG* pulAuthPackage)
+static HRESULT LookupAuthPackageByName(const char* name, ULONG* pulAuthPackage)
 {
     if (!pulAuthPackage) return E_POINTER;
     HANDLE hLsa = nullptr;
     NTSTATUS status = LsaConnectUntrusted(&hLsa);
     if (status < 0 || !hLsa) return HRESULT_FROM_NT(status);
     ULONG ulPackage = 0;
-    static const char kNegotiate[] = "Negotiate";
     LSA_STRING packageName;
-    packageName.Length = static_cast<USHORT>(sizeof(kNegotiate) - 1);
-    packageName.MaximumLength = static_cast<USHORT>(sizeof(kNegotiate));
-    packageName.Buffer = const_cast<LPSTR>(kNegotiate);
+    packageName.Length = static_cast<USHORT>(strlen(name));
+    packageName.MaximumLength = static_cast<USHORT>(strlen(name) + 1);
+    packageName.Buffer = const_cast<LPSTR>(name);
     status = LsaLookupAuthenticationPackage(hLsa, &packageName, &ulPackage);
     LsaDeregisterLogonProcess(hLsa);
     if (status < 0) return HRESULT_FROM_NT(status);
     *pulAuthPackage = ulPackage;
+    return S_OK;
+}
+
+// 获取 "Negotiate" 认证包 ID（等价于旧示例里的 RetrieveNegotiateAuthPackage 辅助函数）
+static HRESULT GetNegotiateAuthPackage(ULONG* pulAuthPackage)
+{
+    return LookupAuthPackageByName("Negotiate", pulAuthPackage);
+}
+
+// 云账户（MicrosoftAccount / AzureAD）走 CloudAP 认证包（Win11 上 MSA 密码登录由 CloudAP 插件校验）
+static HRESULT GetCloudApAuthPackage(ULONG* pulAuthPackage)
+{
+    return LookupAuthPackageByName("CloudAP", pulAuthPackage);
+}
+
+// 云账户凭据打包：SEC_WINNT_AUTH_IDENTITY_EX2（CredPack ID_PROVIDER 模式）
+// 与 Windows 自带“密码”凭据提供程序在 Win8+ 对在线身份的做法一致。
+static HRESULT PackCloudIdentity(PCWSTR domain, PCWSTR user, PCWSTR pwdProtected, BYTE** prgb, DWORD* pcb)
+{
+    *prgb = nullptr;
+    *pcb = 0;
+    std::wstring full = std::wstring(domain) + L"\\" + user;
+    DWORD cb = 0;
+    if (!CredPackAuthenticationBufferW(CRED_PACK_ID_PROVIDER_CREDENTIALS, const_cast<LPWSTR>(full.c_str()),
+                                       const_cast<LPWSTR>(pwdProtected), nullptr, &cb))
+    {
+        DWORD e = GetLastError();
+        if (e != ERROR_INSUFFICIENT_BUFFER || cb == 0) return HRESULT_FROM_WIN32(e);
+    }
+    BYTE* buf = static_cast<BYTE*>(CoTaskMemAlloc(cb));
+    if (!buf) return E_OUTOFMEMORY;
+    if (!CredPackAuthenticationBufferW(CRED_PACK_ID_PROVIDER_CREDENTIALS, const_cast<LPWSTR>(full.c_str()),
+                                       const_cast<LPWSTR>(pwdProtected), buf, &cb))
+    {
+        DWORD e = GetLastError();
+        CoTaskMemFree(buf);
+        return HRESULT_FROM_WIN32(e);
+    }
+    *prgb = buf;
+    *pcb = cb;
     return S_OK;
 }
 
@@ -685,6 +725,12 @@ static HRESULT PackKerbUnlockLogon(PCWSTR domain, PCWSTR user, PCWSTR pwd,
 
 // 当前选中用户的限定名（本机账户形如 DESKTOP-N3RNUHR\SeaSinvo）
 static std::wstring g_qualifiedUserName;
+// 当前选中用户的 SID 字符串，以及由 SID 反查出的本地 SAM 账户名（MSA 账户在 Win11 上是
+// MicrosoftAccount\email 的在线身份，但离线缓存的密码校验走本地 SAM 账户，如 34345）
+static std::wstring g_userSidString;
+static std::wstring g_samUserName;
+static std::wstring g_samDomainName;
+static volatile LONG g_forceLocalSam = 0;
 
 // ---------------------------------------------------------------------------
 class PhigrOSCredential : public ICredentialProviderCredential
@@ -788,21 +834,56 @@ public:
         size_t up = user.find_last_of(L'\\');
         if (up != std::wstring::npos) { domain = user.substr(0, up); user = user.substr(up + 1); }
 
-        // 1) 取认证包（Negotiate）
+        bool isCloud = (_wcsicmp(domain.c_str(), L"MicrosoftAccount") == 0)
+                    || (_wcsicmp(domain.c_str(), L"AzureAD") == 0);
+
+        // PreVerify 已用本地 SAM 账户验证过 MSA 密码 → 用本地 SAM 域/用户名 + Kerberos 交互包（离线可用）
+        bool useLocalSam = isCloud && InterlockedCompareExchange(&g_forceLocalSam, 0, 0) == 1 && !g_samUserName.empty();
+        if (useLocalSam)
+        {
+            LogCp(L"GetSerialization: cloud account -> local SAM creds (email=%s sam=%s\\%s)", user.c_str(),
+                  g_samDomainName.c_str(), g_samUserName.c_str());
+            domain = g_samDomainName.empty() ? L"." : g_samDomainName;
+            user = g_samUserName;
+            isCloud = false;
+        }
+
+        // 1) 取认证包：云账户用 CloudAP，本地账户用 Negotiate
         ULONG ulAuthPackage = 0;
-        HRESULT hr = GetNegotiateAuthPackage(&ulAuthPackage);
-        if (FAILED(hr)) { LogCp(L"GetSerialization: GetNegotiateAuthPackage failed hr=0x%08X", hr); return hr; }
+        HRESULT hr = isCloud ? GetCloudApAuthPackage(&ulAuthPackage) : GetNegotiateAuthPackage(&ulAuthPackage);
+        if (FAILED(hr))
+        {
+            LogCp(L"GetSerialization: lookup auth package failed (%s) hr=0x%08X", isCloud ? L"CloudAP" : L"Negotiate", hr);
+            if (isCloud) { hr = GetNegotiateAuthPackage(&ulAuthPackage); isCloud = false; }
+            if (FAILED(hr)) { LogCp(L"GetSerialization: GetNegotiateAuthPackage failed hr=0x%08X", hr); return hr; }
+        }
 
         // 2) 打包凭据（密码先用 CredProtect 加密，与系统自带 CP 一致）
         PWSTR pwdProtected = nullptr;
         hr = ProtectPassword(_password.c_str(), _cpus, &pwdProtected);
         if (FAILED(hr)) { LogCp(L"GetSerialization: ProtectPassword failed hr=0x%08X", hr); return hr; }
         BYTE* rgb = nullptr; DWORD cb = 0;
-        hr = PackKerbUnlockLogon(domain.c_str(), user.c_str(), pwdProtected, _cpus, &rgb, &cb);
-        CoTaskMemFree(pwdProtected);
-        if (FAILED(hr)) { LogCp(L"GetSerialization: PackKerbUnlockLogon failed hr=0x%08X", hr); return hr; }
-        LogCp(L"GetSerialization: domain=%s user=%s cpus=%d msgType=%lu cb=%lu", domain.c_str(), user.c_str(),
-              (int)_cpus, (unsigned long)((KERB_INTERACTIVE_LOGON*)rgb)->MessageType, cb);
+        if (isCloud)
+        {
+            // Win11 云账户：Kerberos 交互式包（MicrosoftAccount\...）在 MSA 上会返回 0xC000006D/0，
+            // 改用 SEC_WINNT_AUTH_IDENTITY_EX2 + CloudAP。
+            hr = PackCloudIdentity(domain.c_str(), user.c_str(), pwdProtected, &rgb, &cb);
+            CoTaskMemFree(pwdProtected);
+            if (FAILED(hr)) { LogCp(L"GetSerialization: PackCloudIdentity failed hr=0x%08X", hr); return hr; }
+            const SEC_WINNT_AUTH_IDENTITY_EX2* ex2 = reinterpret_cast<const SEC_WINNT_AUTH_IDENTITY_EX2*>(rgb);
+            LogCp(L"GetSerialization: CLOUD EX2 domain=%s user=%s cpus=%d authPkg=%lu ver=0x%X hdr=%u total=%u packLen=%u flags=0x%X cb=%lu",
+                  domain.c_str(), user.c_str(), (int)_cpus, ulAuthPackage, (unsigned)ex2->Version,
+                  (unsigned)ex2->cbHeaderLength, (unsigned)ex2->cbStructureLength,
+                  (unsigned)ex2->PackedCredentialsLength, (unsigned)ex2->Flags, cb);
+        }
+        else
+        {
+            hr = PackKerbUnlockLogon(domain.c_str(), user.c_str(), pwdProtected, _cpus, &rgb, &cb);
+            CoTaskMemFree(pwdProtected);
+            if (FAILED(hr)) { LogCp(L"GetSerialization: PackKerbUnlockLogon failed hr=0x%08X", hr); return hr; }
+            LogCp(L"GetSerialization: domain=%s user=%s cpus=%d msgType=%lu cb=%lu", domain.c_str(), user.c_str(),
+                  (int)_cpus, (unsigned long)((KERB_INTERACTIVE_LOGON*)rgb)->MessageType, cb);
+        }
 
         pcpcs->rgbSerialization = rgb;
         pcpcs->cbSerialization = cb;
@@ -1014,23 +1095,82 @@ static DWORD WINAPI PreVerifyThread(LPVOID param)
     {
         DWORD la = (DWORD)InterlockedCompareExchange(&g_lastAcceptTick, 0, 0);
         if (la && (DWORD)(GetTickCount() - la) < 4000) { InterlockedExchange(&g_verifyBusy, 0); return 0; } // 刚 accept，别再送
+        std::wstring qualified = g_qualifiedUserName;
         std::wstring user = g_userName.empty() ? ReadDefaultUserName() : g_userName;
+        std::wstring pfDomain = L".";
+        if (!qualified.empty()) {
+            size_t pos = qualified.find_last_of(L'\\');
+            if (pos != std::wstring::npos) {
+                pfDomain = qualified.substr(0, pos);
+                user = qualified.substr(pos + 1);
+            } else {
+                user = qualified;
+            }
+        }
         if (user.empty()) user = L".";
-        // 空密码也先走 LogonUserW 预校验：
-        //   - 无密码账户：空密码 LogonUser 成功 → 再提交给 LogonUI 完成登录；
-        //   - 有密码账户却提交空密码：这里直接判错，绝不送进 LogonUI，避免 LogonUI 进入“密码错误请重试”确认态导致页面无法继续输入。
-        EnableTcbPrivilegeOnce();
-        HANDLE hTok = nullptr;
-        ULONGLONG t0 = GetTickCount64();
-        BOOL ok = LogonUserW(user.c_str(), L".", pwd.c_str(), LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, &hTok);
-        DWORD err = ok ? 0 : GetLastError();
-        if (hTok) CloseHandle(hTok);
-        LogCp(L"PreVerify: LogonUser(%s, pwdLen=%u) ok=%d err=%lu in %llums", user.c_str(), (unsigned)pwd.size(), (int)ok, err, GetTickCount64() - t0);
-        // 仅当明确是“用户名或密码错误”类失败才直接判错；其它错误（权限/策略等）保守起见仍交 LogonUI 处理
-        if (!ok && err != ERROR_LOGON_FAILURE && err != ERROR_ACCOUNT_DISABLED && err != ERROR_ACCOUNT_LOCKED_OUT)
+        // 云账户（MicrosoftAccount / AzureAD / UPN 邮箱）不能用 LogonUserW(user, L".", ...) 本地预校验：
+        // Win11 上对 MSA 会固定返回 1326（用户名或密码错误），把正确密码误判成 VERDICT wrong。
+        // 这类账户直接跳过本地预校验，交给 LogonUI / GetSerialization 走 Windows 原生校验。
+        bool isCloud = (_wcsicmp(pfDomain.c_str(), L"MicrosoftAccount") == 0)
+                    || (_wcsicmp(pfDomain.c_str(), L"AzureAD") == 0)
+                    || (user.find(L'@') != std::wstring::npos);
+        BOOL ok = FALSE;
+        DWORD err = 0;
+        InterlockedExchange(&g_forceLocalSam, 0);
+        if (isCloud)
         {
-            LogCp(L"PreVerify: non-credential error %lu -> fallback to LogonUI submit", err);
-            ok = TRUE;
+            // Win11 MSA：在线身份 MicrosoftAccount\email 在本地有一个同 SID 的 SAM 账户（如 34345），
+            // MSA 密码的离线缓存校验就是对这个 SAM 账户做 LogonUser。先试本地预校验：
+            //   成功 → 后面 GetSerialization 改用本地 SAM 账户（域\用户名）+ Kerberos 交互包；
+            //   密码错 → 直接判错，不送 LogonUI（避免进错误确认态）；
+            //   没有 SAM 账户 / 非凭据类错误 → 回退 CloudAP EX2（需要联网）。
+            if (!g_samUserName.empty())
+            {
+                EnableTcbPrivilegeOnce();
+                HANDLE hTok = nullptr;
+                const std::wstring& sd = g_samDomainName.empty() ? std::wstring(L".") : g_samDomainName;
+                ULONGLONG t0 = GetTickCount64();
+                ok = LogonUserW(g_samUserName.c_str(), sd.c_str(), pwd.c_str(), LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, &hTok);
+                err = ok ? 0 : GetLastError();
+                if (hTok) CloseHandle(hTok);
+                LogCp(L"PreVerify: cloud account local SAM user=%s domain=%s pwdLen=%u ok=%d err=%lu in %llums",
+                      g_samUserName.c_str(), sd.c_str(), (unsigned)pwd.size(), (int)ok, err, GetTickCount64() - t0);
+                if (ok)
+                {
+                    InterlockedExchange(&g_forceLocalSam, 1);
+                    LogCp(L"PreVerify: cloud account -> local SAM path (cached MSA password)");
+                }
+                else if (err != ERROR_LOGON_FAILURE && err != ERROR_ACCOUNT_DISABLED && err != ERROR_ACCOUNT_LOCKED_OUT)
+                {
+                    LogCp(L"PreVerify: local SAM non-credential error %lu -> fallback CloudAP EX2", err);
+                    ok = TRUE;
+                }
+            }
+            else
+            {
+                ok = TRUE;
+                LogCp(L"PreVerify: cloud account domain=%s user=%s (no local SAM mapping) -> skip local preverify, submit CloudAP EX2",
+                      pfDomain.c_str(), user.c_str());
+            }
+        }
+        else
+        {
+            // 空密码也先走 LogonUserW 预校验：
+            //   - 无密码账户：空密码 LogonUser 成功 → 再提交给 LogonUI 完成登录；
+            //   - 有密码账户却提交空密码：这里直接判错，绝不送进 LogonUI，避免 LogonUI 进入“密码错误请重试”确认态导致页面无法继续输入。
+            EnableTcbPrivilegeOnce();
+            HANDLE hTok = nullptr;
+            ULONGLONG t0 = GetTickCount64();
+            ok = LogonUserW(user.c_str(), L".", pwd.c_str(), LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, &hTok);
+            err = ok ? 0 : GetLastError();
+            if (hTok) CloseHandle(hTok);
+            LogCp(L"PreVerify: LogonUser(%s, pwdLen=%u) ok=%d err=%lu in %llums", user.c_str(), (unsigned)pwd.size(), (int)ok, err, GetTickCount64() - t0);
+            // 仅当明确是“用户名或密码错误”类失败才直接判错；其它错误（权限/策略等）保守起见仍交 LogonUI 处理
+            if (!ok && err != ERROR_LOGON_FAILURE && err != ERROR_ACCOUNT_DISABLED && err != ERROR_ACCOUNT_LOCKED_OUT)
+            {
+                LogCp(L"PreVerify: non-credential error %lu -> fallback to LogonUI submit", err);
+                ok = TRUE;
+            }
         }
         if (!ok)
         {
@@ -1344,6 +1484,29 @@ public:
                     LogCp(L"  qualified[%lu]=%s", i, qname);
                     if (g_qualifiedUserName.empty()) g_qualifiedUserName = qname;
                     CoTaskMemFree(qname);
+                }
+                if (g_userSidString.empty())
+                {
+                    PWSTR sidStr = nullptr;
+                    if (SUCCEEDED(u->GetSid(&sidStr)) && sidStr)
+                    {
+                        g_userSidString = sidStr;   // GetSid 返回字符串形式 SID
+                        PSID sid = nullptr;
+                        if (ConvertStringSidToSidW(sidStr, &sid) && sid)
+                        {
+                            wchar_t nameBuf[256] = { 0 }, domBuf[256] = { 0 };
+                            DWORD cchName = ARRAYSIZE(nameBuf), cchDom = ARRAYSIZE(domBuf);
+                            SID_NAME_USE use = SidTypeUnknown;
+                            if (LookupAccountSidW(nullptr, sid, nameBuf, &cchName, domBuf, &cchDom, &use))
+                            {
+                                g_samUserName = nameBuf;
+                                g_samDomainName = domBuf;
+                            }
+                            LocalFree(sid);
+                        }
+                        CoTaskMemFree(sidStr);
+                    }
+                    LogCp(L"  sid[%lu]=%s localSam=%s\\%s", i, g_userSidString.c_str(), g_samDomainName.c_str(), g_samUserName.c_str());
                 }
                 u->Release();
             }

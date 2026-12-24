@@ -7,6 +7,9 @@
 <style>
     *{margin:0;padding:0;box-sizing:border-box}
     html,body{height:100%;overflow:hidden}
+    html{background-color:#000000}
+    /* 头像读取完成前整页不绘制（保持黑屏）；读取成功或启动后 10s 超时由 JS 移除该类 */
+    body.avatar-pending{visibility:hidden}
     body{
         font-family:'Segoe UI', 'Microsoft YaHei UI', sans-serif;
         background-color:#000000;
@@ -362,7 +365,7 @@
     }
 </style>
 </head>
-<body>
+<body class="avatar-pending">
 
 <div id="RPCN_stage">
     <canvas id="RPCN_canvas"></canvas>
@@ -501,7 +504,10 @@
     }
     function flg(k, d){
         var v = raw(k);
-        return v === null ? d : (v !== '0' && v !== 'false');
+        if (v === null || v === undefined) return d;
+        v = String(v).trim().toLowerCase();
+        if (v === '') return d;
+        return !(v === '0' || v === 'false' || v === 'off' || v === 'no');
     }
     window.PHIGR_CFG = {
         fps: Math.round(num('fps', 30, 1, 240)),
@@ -515,7 +521,8 @@
         bgmEnabled: flg('bgm', true),
         bgmVolume: num('bgmv', 0.55, 0, 1),
         sfxVolume: num('sfxv', 1.0, 0, 1),
-        passwordLowpassHz: num('lp', 520, 50, 20000)
+        passwordLowpassHz: num('lp', 520, 50, 20000),
+        hidePassword: flg('hidepw', true)
     };
     console.log('[Config] ' + JSON.stringify(window.PHIGR_CFG));
 })();
@@ -550,6 +557,7 @@
     var ASSETS = window.RPCN_ASSETS || {};
     var errEl = document.getElementById('RPCN_err');
     function fail(msg){
+        document.body.classList.remove('avatar-pending');
         errEl.textContent = msg; errEl.classList.add('show');
     }
 
@@ -578,6 +586,18 @@
     var imgTriangle = null;
     var imgUser = null;
     var imgUserInjected = null;   /* 锁屏宿主注入的真实 Windows 账户头像（data URI 解码后的 Image），优先于占位图 user.png */
+    var AVATAR_WAIT_MS = 10000;   /* 启动后等待头像注入的最长时间；超时才允许回退绘制占位图 */
+    var avatarReady = false;      /* 真实头像已读取并解码，或 10s 超时 → 才允许绘制整页 */
+    var avatarWaitTimer = null;
+    var bootLoaded = false;       /* 页面基础资源是否已加载完成 */
+    var avatarRevealed = false;   /* 是否已经开始绘制整页 */
+    function tryRevealPage(){
+        if (avatarRevealed || !avatarReady || !bootLoaded) return;
+        avatarRevealed = true;
+        document.body.classList.remove('avatar-pending');
+        needWorldUpdate = true;
+        RPCN_requestRender();
+    }
     var imgBorder = null;
     var fxCanvas = document.getElementById('RPCN_fxCanvas');
     var fxCtx = fxCanvas.getContext('2d');
@@ -926,8 +946,11 @@
         drawPerfectGrid(ctx, w, h, vals.triCount, 4.0, gm.dx);
         ctx.restore();
         // 中央六边形头像层：网格六边形本体作为蒙版，user.png 放大铺满，上面套镂空边框 collection_locked_border.png
-        if (imgUser && imgBorder) drawAvatarHex(ctx, gm);
-        else if (imgCollectionLocked) drawCollectionLocked(ctx, gm);
+        // 头像读取检查：真实头像注入前保持不绘制；读取到头像或启动后 10s 超时后才开始绘制
+        if (avatarReady){
+            if (imgUser && imgBorder) drawAvatarHex(ctx, gm);
+            else if (imgCollectionLocked) drawCollectionLocked(ctx, gm);
+        }
     }
 
     function hexPath(ctx, cx, cy, r){
@@ -1032,6 +1055,7 @@
     /* ===================== 最终合成渲染 ===================== */
     function RPCN_doRender(){
         renderRequested = false;
+        if (!avatarReady) return;   /* 头像读取检查：之前整页不绘制（保持黑屏） */
 
         // boot() 里图片解码完成前（bgImage 为空）不要提前画世界/传纹理：否则会白画一遍+重复上传 7680×4320 纹理
         if (needWorldUpdate && bgImage){
@@ -1258,6 +1282,7 @@
     }
 
     function boot(){
+        var bootStartTs = performance.now();
         if (!ASSETS.bg || !ASSETS.back){
             fail('缺少 assets/resources.js 或其中资源不完整。\n请在 chapter9_bg 目录执行：python tools/pack_assets.py');
             return;
@@ -1280,6 +1305,21 @@
             if (arr[4]) initNoiseTexture(arr[4]);
             buildParticles();
 
+            // 头像读取检查：注入的头像已到 → 立即允许绘制整页；否则等待，启动满 10s 仍未收到才回退绘制占位图
+            if (imgUserInjected){
+                avatarReady = true;
+                if (avatarWaitTimer){ clearTimeout(avatarWaitTimer); avatarWaitTimer = null; }
+            } else if (!avatarReady){
+                var waitLeft = Math.max(0, AVATAR_WAIT_MS - (performance.now() - bootStartTs));
+                avatarWaitTimer = setTimeout(function(){
+                    avatarWaitTimer = null;
+                    if (avatarReady) return;
+                    avatarReady = true;
+                    console.log('[Avatar] not received within ' + AVATAR_WAIT_MS + 'ms -> draw fallback');
+                    tryRevealPage();
+                }, waitLeft);
+            }
+
             // 左上角「← 返回」按钮
             backLayer.src = ASSETS.back;
             backLayer.classList.add('show');
@@ -1287,8 +1327,8 @@
             backCtx.drawImage(backImg, 0, 0);
             backPixels = backCtx.getImageData(0, 0, backCanvas.width, backCanvas.height).data;
 
-            needWorldUpdate = true;
-            RPCN_requestRender();
+            bootLoaded = true;
+            tryRevealPage();
         }).catch(function(err){
             fail('资源加载失败：' + (err && err.message ? err.message : err));
         });
@@ -1301,8 +1341,9 @@
         loadDataUri(uri).then(function(img){
             imgUserInjected = img;
             imgUser = img;
-            needWorldUpdate = true;
-            RPCN_requestRender();
+            avatarReady = true;
+            if (avatarWaitTimer){ clearTimeout(avatarWaitTimer); avatarWaitTimer = null; }
+            tryRevealPage();
             console.log('[Event] UserPictureUpdated ' + img.width + 'x' + img.height);
         }).catch(function(err){
             console.log('[userpic] load failed: ' + (err && err.message ? err.message : err));
@@ -1932,7 +1973,7 @@
         openFrozen = null;
         els.root.classList.add('open');
         els.root.style.transition = 'none';
-        els.passInput.value = '';
+        pwSetValue('');
 
         /* Open(): 输入密码音效；循环 BGM 由背景层持有，这里只对其加低频滤波 */
         pendingOpenSound = true;
@@ -1954,18 +1995,19 @@
         startDetailsAnim();
     }
 
-    function closePanel(){
+    function closePanel(fadeSec){
+        var dur = (typeof fadeSec === 'number' && fadeSec >= 0) ? fadeSec : 0.25;
         clearCloseTimers();
         cancelOpenAnim();
         cancelDetailsAnim();
         openFrozen = null;
         resetWrongVisual();
-        els.detailsBg.style.transition = 'opacity 0.25s linear';
+        els.detailsBg.style.transition = 'opacity ' + dur + 's linear';
         els.detailsBg.style.opacity = '0';
         var roClose = document.getElementById('redOverlay');
-        if (roClose){ roClose.style.transition = 'opacity 0.25s linear'; roClose.style.opacity = '0'; }
+        if (roClose){ roClose.style.transition = 'opacity ' + dur + 's linear'; roClose.style.opacity = '0'; }
         els.root.classList.remove('open');
-        els.root.style.transition = 'opacity 0.25s linear'; // CloseFadeSeconds = 0.25
+        els.root.style.transition = 'opacity ' + dur + 's linear'; // 返回/关闭 0.25s；密码正确与黑幕同步 1s
         els.root.style.opacity = '0';
         els.passInput.blur();
         pwOpen = false;
@@ -1988,7 +2030,7 @@
         clearCloseTimers(); clearWrongTimers(); cancelWrongAnim();
         playSfx(audio.correct);
         closeTimers.push(setTimeout(function(){
-            closePanel();
+            closePanel(1);
             if (window.RPCN_Background && window.RPCN_Background.accept) window.RPCN_Background.accept();
         }, 300));
     }
@@ -2053,7 +2095,7 @@
     }
     function startWrongEffects(startAt){
         /* b__4：清空输入、替换占位符、redBG+optics 开始、2s 后恢复占位符 */
-        els.passInput.value = '';
+        pwSetValue('');
         els.passInput.placeholder = PLACEHOLDER_WRONG;
         try { els.passInput.focus({ preventScroll:true }); } catch(err){}
         wrongAnimStart = startAt;
@@ -2081,8 +2123,44 @@
         wrongTimers.push(setTimeout(function(){ startWrongEffects(startAt); }, WRONG_DELAY * 1000));
     }
 
+    /* ===== 密码输入掩码（login.hidePassword，默认 true = 输入时用 * 隐藏；false = 明文） =====
+       输入框本身是 type=text，显示用 * 由 JS 控制，真实密码保存在 pwSecret 里；
+       关闭掩码时直接使用输入框原生明文内容。 */
+    var HIDE_PW = (window.PHIGR_CFG ? window.PHIGR_CFG.hidePassword !== false : true);
+    var pwSecret = '';
+    function passAsciiOnly(v){ return String(v == null ? '' : v).replace(/[^\x20-\x7E]/g, ''); }
+    function pwRenderStars(){
+        if (HIDE_PW) els.passInput.value = new Array(pwSecret.length + 1).join('*');
+    }
+    function pwSetValue(v){
+        pwSecret = passAsciiOnly(v);
+        if (HIDE_PW) pwRenderStars();
+        else els.passInput.value = pwSecret;
+    }
+    function pwGetValue(){
+        return HIDE_PW ? pwSecret : passAsciiOnly(els.passInput.value);
+    }
+    function pwSetCaret(pos){
+        try { els.passInput.setSelectionRange(pos, pos); } catch(_){}
+    }
+    function pwSelection(){
+        var s = els.passInput.selectionStart, e = els.passInput.selectionEnd;
+        if (s == null || e == null){ s = e = pwSecret.length; }
+        if (s > pwSecret.length) s = pwSecret.length;
+        if (e > pwSecret.length) e = pwSecret.length;
+        if (e < s){ var t = s; s = e; e = t; }
+        return [s, e];
+    }
+    function pwReplaceRange(start, end, text){
+        start = Math.max(0, Math.min(start, pwSecret.length));
+        end = Math.max(start, Math.min(end, pwSecret.length));
+        pwSecret = pwSecret.slice(0, start) + text + pwSecret.slice(end);
+        pwRenderStars();
+        pwSetCaret(start + text.length);
+    }
+
     function submit(){
-        var val = els.passInput.value;
+        var val = pwGetValue();
         /* 锁屏宿主（phigr_ui.exe）：密码交给 Credential Provider 做真实 Windows 校验，结果由 __phigrVerdict 回来 */
         if (window.PhigrHost && window.PhigrHost.submit){
             console.log('[Event] submit');
@@ -2094,7 +2172,7 @@
             clearCloseTimers();
             playSfx(audio.correct);
             closeTimers.push(setTimeout(function(){
-                closePanel();
+                closePanel(1);
                 if (window.RPCN_Background && window.RPCN_Background.accept) window.RPCN_Background.accept();
             }, 300));
         } else {
@@ -2114,13 +2192,52 @@
     });
     els.passInput.addEventListener('compositionupdate', function(e){ e.preventDefault(); });
     els.passInput.addEventListener('compositionend', function(){
+        if (HIDE_PW){ pwRenderStars(); return; }
         var v = passAsciiOnly(els.passInput.value);
         if (v !== els.passInput.value) els.passInput.value = v;
+        pwSecret = v;
     });
     els.passInput.addEventListener('beforeinput', function(e){
-        if (e.inputType && e.inputType.indexOf('Composition') >= 0) e.preventDefault();
+        var it = e.inputType || '';
+        if (it.indexOf('Composition') >= 0){ e.preventDefault(); return; }
+        if (!HIDE_PW) return;   /* 关闭掩码时走原生明文输入 */
+        if (it === 'insertText' || it === 'insertReplacementText'){
+            if (e.data == null) return;
+            e.preventDefault();
+            var sel = pwSelection();
+            pwReplaceRange(sel[0], sel[1], passAsciiOnly(e.data));
+            return;
+        }
+        if (it.indexOf('delete') === 0){
+            e.preventDefault();
+            var sel2 = pwSelection();
+            if (sel2[0] !== sel2[1]){ pwReplaceRange(sel2[0], sel2[1], ''); return; }
+            if (it.indexOf('Backward') >= 0 || it === 'deleteByCut'){
+                if (sel2[0] > 0) pwReplaceRange(sel2[0] - 1, sel2[0], '');
+            } else {
+                if (sel2[0] < pwSecret.length) pwReplaceRange(sel2[0], sel2[0] + 1, '');
+            }
+            return;
+        }
+        if (it === 'insertFromPaste' || it === 'insertLineBreak' || it === 'insertParagraph') { e.preventDefault(); return; }
+    });
+    els.passInput.addEventListener('paste', function(e){
+        if (!HIDE_PW) return;
+        e.preventDefault();
+        var cd = e.clipboardData || window.clipboardData;
+        var txt = passAsciiOnly(cd ? cd.getData('text') : '');
+        if (!txt) return;
+        var sel = pwSelection();
+        pwReplaceRange(sel[0], sel[1], txt);
+    });
+    els.passInput.addEventListener('cut', function(e){
+        if (!HIDE_PW) return;
+        e.preventDefault();
+        var sel = pwSelection();
+        if (sel[0] !== sel[1]) pwReplaceRange(sel[0], sel[1], '');
     });
     els.passInput.addEventListener('input', function(){
+        if (HIDE_PW){ pwRenderStars(); return; }   /* 兜底：任何原生改动都不允许明文露出 */
         var v = passAsciiOnly(els.passInput.value);
         if (v !== els.passInput.value){
             var p = els.passInput.selectionStart || v.length;
@@ -2128,6 +2245,7 @@
             p = Math.min(p, v.length);
             try { els.passInput.setSelectionRange(p, p); } catch(_){}
         }
+        pwSecret = v;
     });
     els.passInput.addEventListener('keydown', function(e){
         if (e.isComposing || e.keyCode === 229) return;   // 输入法组字期间不提交
@@ -2149,7 +2267,13 @@
             if (!/^[\x20-\x7E]$/.test(e.key)) return;   // 非 ASCII（含中文/输入法组字键）不进密码框
             e.preventDefault();
             try { els.passInput.focus({ preventScroll:true }); } catch(err){ els.passInput.focus(); }
-            els.passInput.value += e.key;
+            if (HIDE_PW){
+                pwReplaceRange(pwSecret.length, pwSecret.length, e.key);
+            } else {
+                els.passInput.value = passAsciiOnly(els.passInput.value + e.key);
+                pwSecret = els.passInput.value;
+                pwSetCaret(els.passInput.value.length);
+            }
         }
     }, true);
 
