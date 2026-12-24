@@ -20,6 +20,7 @@
 ## 2. 其他第三方组件
 
 - **Chromium Embedded Framework（CEF）**：用于 CEF 宿主程序，遵循其原始开源许可；CEF 二进制发行版不包含在本仓库中。
+- **Microsoft Visual C++ 运行库**：发布安装包中随附的 `vcruntime140.dll`、`vcruntime140_1.dll`、`msvcp140.dll` 遵循 Microsoft Visual Studio 可再发行组件许可。
 - 其他构建工具、库与依赖项遵循各自原始许可。
 
 ## 3. 说明

@@ -11,6 +11,8 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 
 > **系统兼容性说明：** 本项目目前仅在 Windows 10 上完成测试，尚未在 Windows 11 或其他 Windows 版本上进行适配与验证，无法保证在 Windows 11 上正常运行；其他系统请自行测试并谨慎使用。
 
+> **运行库说明：** 安装包已内置 `vcruntime140.dll`、`vcruntime140_1.dll`、`msvcp140.dll`（VC++ 2015–2022 x64 运行库），随 `cef` 目录应用本地部署，新系统无需额外安装 VC++ 运行库。
+
 ## 安装与卸载
 
 
@@ -214,7 +216,8 @@ call native\cover\build_cover.bat
 
 ```
 payload/
-├─ cef/                         # phigr_ui.exe、phigr_guard.exe、phigr_cover.exe 与 CEF 运行时
+├─ cef/                         # phigr_ui.exe、phigr_guard.exe、phigr_cover.exe、CEF 运行时
+│                               # 以及 vcruntime140.dll / vcruntime140_1.dll / msvcp140.dll
 ├─ cp_probe/                    # PhigrOSCredentialProvider.dll、probe.on
 └─ merged_ui/                   # index.html 与 assets/
 ```
