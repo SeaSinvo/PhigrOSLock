@@ -1529,8 +1529,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int)
     settings.no_sandbox = true;
     settings.windowless_rendering_enabled = true;
     settings.multi_threaded_message_loop = false;
-    settings.log_severity = LOGSEVERITY_INFO;
-    CefString(&settings.log_file) = L"C:\\ProgramData\\PhigrOSCP\\cef.log";
+    // 安全：页面通过 console.log('PHIGR_MSG ...') 向宿主传密码/PIN，CEF 的 CONSOLE 日志
+    // 不经过宿主的 RedactSensitiveForLog，因此禁止 CEF 把任何 console 输出写入磁盘。
+    // 旧版本遗留的 cef.log 由 CP 的 CleanupOldLogs 按 debug.logKeepDays 自动清理。
+    settings.log_severity = LOGSEVERITY_DISABLE;
+    CefString(&settings.log_file) = L"";
     CefString(&settings.browser_subprocess_path) = exe;
     CefString(&settings.cache_path) = g_udf.c_str();
     CefString(&settings.locale) = L"zh-CN";
