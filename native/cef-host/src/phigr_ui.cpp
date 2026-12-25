@@ -46,9 +46,11 @@ static bool g_onWinlogon = false;        // 本进程是否跑在 Winlogon 安�
 static bool g_hiddenForUnlock = false;   // 已解锁被隐藏（挂起渲染保活，下次锁屏直接恢复）
 static bool g_seenWinlogon = false;      // 见过输入桌面=Winlogon（排除 LogonUI 启动瞬间输入桌面还是 Default 的抖动）
 static bool g_unlockedByCp = false;      // CP 已报告登录成功（UNLOCK）：本实例立即隐藏，不再恢复
-static volatile LONG g_coverMode = 0;    // v34：accept 后保持窗口置顶黑幕盖住原生“欢迎”页，等输入桌面切离 Winlogon 再自退
+static bool g_pinInjectActive = false;   // v39 PIN 注入期间暂停抢焦点，让后台 LogonUI 接收 SendInput
+static volatile LONG g_coverMode = 0;    // v34：accept 后保持窗口置顶黑幕盖住原生欢迎页，等输入桌面切离 Winlogon 再自退
 static ULONGLONG g_coverStart = 0;
-static ULONGLONG g_coverSwitchTick = 0;  // 检测到输入桌面离开 Winlogon 的时刻（延迟 400ms 让 Shell 启动页先画上再退）
+static ULONGLONG g_coverSwitchTick = 0;  // 检测到输入桌面离开 Winlogon 的时刻（延迟 400ms 再退出）
+static volatile LONG g_sfxDone = 0;      // 页面正确音效 ended -> 宿主等音效播完再退出（避免切桌面后进程退出截断声音）
 static DWORD WINAPI HardExitThread(LPVOID)
 {
     Sleep(1500);
@@ -97,27 +99,35 @@ static DWORD WINAPI LogWriterThread(LPVOID)
     return 0;
 }
 
-// 日志脱敏：绝不把 "password":"..." 的明文写入 cefhost.log
+// 日志脱敏：绝不把 "password":"..." / "pin":"..." 的明文写入 cefhost.log
 static std::wstring RedactSensitiveForLog(const std::wstring& s)
 {
     std::wstring out = s;
-    size_t k = out.find(L"\"password\"");
-    if (k == std::wstring::npos) return out;
-    size_t colon = out.find(L':', k + 10);
-    if (colon == std::wstring::npos) return out;
-    size_t q1 = out.find(L'"', colon + 1);
-    if (q1 == std::wstring::npos) return out;
-    size_t i = q1 + 1;
-    bool esc = false;
-    for (; i < out.size(); ++i)
+    const wchar_t* keys[2] = { L"\"password\"", L"\"pin\"" };
+    for (int ki = 0; ki < 2; ++ki)
     {
-        wchar_t c = out[i];
-        if (esc) { esc = false; continue; }
-        if (c == L'\\') { esc = true; continue; }
-        if (c == L'"') break;
+        size_t k = out.find(keys[ki], 0);
+        while (k != std::wstring::npos)
+        {
+            size_t colon = out.find(L':', k + wcslen(keys[ki]));
+            if (colon == std::wstring::npos) break;
+            size_t q1 = out.find(L'"', colon + 1);
+            if (q1 == std::wstring::npos) break;
+            size_t i = q1 + 1;
+            bool esc = false;
+            for (; i < out.size(); ++i)
+            {
+                wchar_t c = out[i];
+                if (esc) { esc = false; continue; }
+                if (c == L'\\') { esc = true; continue; }
+                if (c == L'"') break;
+            }
+            if (i >= out.size()) break;
+            out = out.substr(0, q1 + 1) + L"***" + out.substr(i);
+            k = out.find(keys[ki], i + 3);
+        }
     }
-    if (i >= out.size()) return out;
-    return out.substr(0, q1 + 1) + L"***" + out.substr(i);
+    return out;
 }
 
 static void LogInit()
@@ -539,6 +549,14 @@ static void ForceFocus()
     SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE);
     BringWindowToTop(g_hwnd);
     SetForegroundWindow(g_hwnd);
+    if (GetForegroundWindow() != g_hwnd)
+    {
+        // 重启/注销后的冷登录里系统前台锁会拒绝宿主直接抢前台（必须鼠标点一下）：
+        // 敲一下 Alt 解除前台锁再试（CP 在 PIN_DONE 前也会 AllowSetForegroundWindow(宿主pid)）。
+        keybd_event(VK_MENU, 0, 0, 0);
+        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+        SetForegroundWindow(g_hwnd);
+    }
     SetActiveWindow(g_hwnd);
     SetFocus(g_hwnd);
     if (g_browser.get() && g_browser->GetHost().get()) g_browser->GetHost()->SetFocus(true);
@@ -551,6 +569,7 @@ static void InjectHostJs()
     const wchar_t* js =
         L"(function(){ if (window.PhigrHost) return; "
         L"window.PhigrHost={submit:function(p){console.log('PHIGR_MSG '+JSON.stringify({type:'submit',password:String(p)}));},"
+        L"submitPin:function(p){console.log('PHIGR_MSG '+JSON.stringify({type:'pin',pin:String(p)}));},"
         L"event:function(n){console.log('PHIGR_MSG '+JSON.stringify({type:'event',name:String(n)}));}};"
         L"console.log('PHIGR_MSG '+JSON.stringify({type:'host-ready'})); })();"
         L"(function(){ function vt(){ if(document.getElementById('phigr-perf-css'))return; var st=document.createElement('style'); st.id='phigr-perf-css';"
@@ -944,6 +963,11 @@ public:
             Log(L"[bridge->cp] %s", RedactSensitiveForLog(payload).c_str());
             if (payload.find(L"\"type\":\"splash-start\"") != std::wstring::npos)
                 WriteSplashSync();   // v34：开屏已在宿主窗口内开始 → 写时间轴给 Shell 接续
+            if (payload.find(L"\"type\":\"sfx-done\"") != std::wstring::npos)
+            {
+                InterlockedExchange(&g_sfxDone, 1);
+                Log(L"sfx-done: page correct sound ended");
+            }
             if (payload.find(L"\"type\":\"event\"") != std::wstring::npos && payload.find(L"\"name\":\"Back_To_the_Menu\"") != std::wstring::npos)
                 ExitToNativeOnBackToMenu();   // 地图页点「返回」→ 黑幕已盖 → 退出宿主回原生登录界
             return false;
@@ -1091,7 +1115,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MOUSEWHEEL:
     {
         ULONGLONG mt0 = GetTickCount64();
-        if (msg == WM_LBUTTONDOWN && !g_hiddenForUnlock && GetFocus() != hwnd) ForceFocus();
+        if (msg == WM_LBUTTONDOWN && !g_hiddenForUnlock && !g_pinInjectActive && GetFocus() != hwnd) ForceFocus();
         SendMouse(msg, wp, lp);
         LogSlow(L"SendMouse", mt0, 300);
         return 0;
@@ -1218,9 +1242,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     if (!g_coverSwitchTick)
                     {
                         g_coverSwitchTick = now;
-                        Log(L"cover: input desktop -> %s after %llums, release in 400ms", in.c_str(), now - g_coverStart);
+                        Log(L"cover: input desktop -> %s after %llums, release in 400ms after switch (+wait sfx ended)", in.c_str(), now - g_coverStart);
                     }
-                    else if (now - g_coverSwitchTick >= 400)
+                    else if (now - g_coverSwitchTick >= 400 && (InterlockedCompareExchange(&g_sfxDone, 0, 0) || now - g_coverSwitchTick >= 5000))
                     {
                         Log(L"cover: done after %llums total -> quit host", now - g_coverStart);
                         HANDLE ht = CreateThread(nullptr, 0, HardExitThread, nullptr, 0, nullptr);
@@ -1275,7 +1299,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 ForceFocus();
                 return 0;
             }
-            if (GetForegroundWindow() != hwnd || GetFocus() != hwnd)
+            if (!g_pinInjectActive && (GetForegroundWindow() != hwnd || GetFocus() != hwnd))
             {
                 static ULONGLONG lastFocusLog = 0;
                 ULONGLONG now = GetTickCount64();
@@ -1347,6 +1371,25 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (line)
         {
             Log(L"[cp->bridge] %s", line->c_str());
+            if (*line == L"PIN_PREPARE")
+            {
+                // v39 PIN 模拟键入：保持窗口置顶可见，但暂停抢焦点并允许 CP 把后台 LogonUI 提为前台
+                g_pinInjectActive = true;
+                AllowSetForegroundWindow(ASFW_ANY);
+                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                Log(L"pin-inject: prepare (pause focus reclaim, allow CP foreground; host stays topmost)");
+                PipeSendUtf8("PIN_READY\n");
+                delete line;
+                return 0;
+            }
+            if (*line == L"PIN_DONE")
+            {
+                g_pinInjectActive = false;
+                Log(L"pin-inject: done (resume focus reclaim if still on lock screen)");
+                if (!InterlockedCompareExchange(&g_coverMode, 0, 0) && IsWindowVisible(hwnd) && InputDesktopName() == L"Winlogon") ForceFocus();
+                delete line;
+                return 0;
+            }
             if (*line == L"UNLOCK")
             {
                 // v34：CP 不再发送 UNLOCK（accept 后要留窗口盖住欢迎页）；即使收到也不隐藏，等 VERDICT accept 进入覆盖模式
@@ -1370,6 +1413,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         {
                             g_coverStart = GetTickCount64();
                             g_coverSwitchTick = 0;
+                            InterlockedExchange(&g_sfxDone, 0);
                             Log(L"accept: welcome-cover mode ON (stay topmost black until input desktop leaves Winlogon)");
                             SetTimer(hwnd, 1005, 50, nullptr);
                         }

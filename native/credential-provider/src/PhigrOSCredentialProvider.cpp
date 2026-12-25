@@ -35,6 +35,7 @@
 #include <propkey.h>
 #include <wrl/client.h>
 #include <string>
+#include <vector>
 #include <new>
 #include <cstdarg>
 #include <ctime>
@@ -163,6 +164,16 @@ static volatile LONG g_retryCount = 0;       // 宿主异常退出后的重拉�
 static volatile LONG g_verifyBusy = 0;       // 预校验/提交占用标记：0=空闲；非0=占用时刻（GetTickCount），8s 超时
 static volatile LONG g_exitToNative = 0;     // 用户在地图页点「返回」要求退出本次自定义界面回原生：本次锁屏内不再重拉宿主（UnAdvise 复位）
 static volatile LONG g_hostEverVisible = 0;  // 本次锁屏里自定义宿主窗口是否已经真正显示过（用于“显示后被关掉→1s 后自动退原生”兜底）
+static volatile LONG g_pinInjectBusy = 0;    // v39 PIN 模拟键入占用标记
+static HANDLE g_pinHostReadyEvt = nullptr;   // 宿主收到 PIN_PREPARE 后回 PIN_READY 的本地事件
+static volatile LONG g_reportSeq = 0;        // ReportResult 调用序号（PIN 注入线程用它即时拿到原生校验结果，不用死等）
+static volatile LONG g_reportStatus = -1;    // 最近一次 ReportResult 的 ntsStatus（0=成功）
+static volatile LONG g_pinLastAttemptFailed = 0;   // 上次 PIN 注入是否失败：失败后原生 LogonUI 可能停在错误提示/确认态，下次先按键解除
+static volatile LONG64 g_pinInjectedTick = 0;      // 本批 PIN 送入的时刻（仅用于判断 UnAdvise 是否来自刚注入的这次 PIN）
+static volatile LONG g_pinUnadviseSeen = 0;        // PIN 注入后 UnAdvise 已到达（原生 PIN 校验成功信号）
+static volatile LONG g_pinAwaitingLate = 0;        // 已按 250ms 先回错误，但仍在等可能迟到的 UnAdvise 成功（如 300ms）
+static void SetLastLogonProviderToPin();     // v39 PIN：把 LogonUI 默认凭据提供程序设为 NGC PIN
+static void SchedulePinProviderRestore();    // v39 PIN：成功登录后延迟把默认提供程序恢复为 NGC PIN
 
 // v36c 解锁期黑幕握手：只有在 CP 真正要展示自定义解锁界面（LaunchProbe）时才置位该命名事件，
 // 守卫据此判断“当前 Winlogon 桌面是锁屏/登录界面”而不是 Ctrl+Alt+Del 安全选项或 UAC 提权桌面。
@@ -433,9 +444,10 @@ static void LaunchProbe()
     g_cpLogLevel = PhigrConfig::LogLevelNum(cfg.logLevel);
     g_coverTimeoutMs = cfg.coverTimeoutMs;
     CleanupOldLogs(cfg.logKeepDays);
-    LogCp(L"LaunchProbe: cfg ui=%d open=%s cover=%d coverTimeout=%d fps=%d avatar=%s user=%s allowed=%s",
+    LogCp(L"LaunchProbe: cfg ui=%d open=%s cover=%d coverTimeout=%d fps=%d avatar=%s user=%s allowed=%s pinMode=%s",
           (int)cfg.uiEnabled, cfg.openMode.c_str(), (int)cfg.coverEnabled, cfg.coverTimeoutMs, cfg.fps,
-          cfg.avatarSource.c_str(), cfg.defaultUser.c_str(), cfg.allowedUsers.c_str());
+          cfg.avatarSource.c_str(), cfg.defaultUser.c_str(), cfg.allowedUsers.c_str(), cfg.pinMode.c_str());
+    if (cfg.pinMode == L"on") SetLastLogonProviderToPin();
     // 刚 accept（登录成功窗口期）绝不拉起：此时输入桌面可能已切到用户桌面，拉起来的宿主会盖在桌面上
     // 本 LogonUI 进程内一旦发生过 accept（登录成功），本次锁屏会话已结束：绝不再拉起新宿主
     DWORD la = (DWORD)InterlockedCompareExchange(&g_lastAcceptTick, 0, 0);
@@ -501,10 +513,10 @@ static void LaunchProbe()
         exe = cef;
         wchar_t qbuf[512];
         _snwprintf_s(qbuf, _TRUNCATE,
-            L"fps=%d&par=%d&pmap=%d&pbg=%d&pgrid=%d&ptitle=%d&pside=%d&aud=%d&bgm=%d&bgmv=%.3f&sfxv=%.3f&lp=%d&hidepw=%d",
+            L"fps=%d&par=%d&pmap=%d&pbg=%d&pgrid=%d&ptitle=%d&pside=%d&aud=%d&bgm=%d&bgmv=%.3f&sfxv=%.3f&lp=%d&hidepw=%d&pinmode=%d",
             cfg.fps, cfg.parallaxEnabled ? 1 : 0, cfg.mapDepth, cfg.pBg, cfg.pGrid, cfg.pTitle, cfg.pSide,
             cfg.audioEnabled ? 1 : 0, cfg.bgmEnabled ? 1 : 0, cfg.bgmVolume, cfg.sfxVolume, cfg.passwordLowpassHz,
-            cfg.hidePassword ? 1 : 0);
+            cfg.hidePassword ? 1 : 0, cfg.pinMode == L"on" ? 1 : 0);
         std::wstring url = LocalPathToFileUrl(root + L"\\merged_ui\\index.html") + L"?";
         if (cfg.openMode == L"password") url += L"pw=1&";
         url += qbuf;
@@ -902,6 +914,8 @@ public:
         LogCp(L"ReportResult: ntsStatus=0x%08X ntsSubstatus=0x%08X", (unsigned)ntsStatus, (unsigned)ntsSubstatus);
         _pendingAutoLogon = false;
         InterlockedExchange(&g_verifyBusy, 0);   // 预校验占用释放，允许下一次 submit
+        InterlockedExchange(&g_reportStatus, (LONG)ntsStatus);
+        InterlockedIncrement(&g_reportSeq);      // 通知正在等待的 PIN 注入线程：原生结果已出
         // 异步写管道，最多等 600ms：避免宿主(CEF)卡住时 WriteFile 阻塞 LogonUI 线程、
         // 把"欢迎"界面拖上几分钟（14:20 实测卡了 2 分 11 秒）
         HANDLE t = CreateThread(nullptr, 0, VerdictSendThread, (LPVOID)(ntsStatus == 0 ? 1 : 0), 0, nullptr);
@@ -910,6 +924,7 @@ public:
         {
             // 登录成功：留约 0.9s 让页面播正确音效 + 渐隐
             Sleep(900);
+            SchedulePinProviderRestore();   // PIN 模式下确保下次锁屏默认选中 PIN（防止被写回本 CP）
         }
         return S_OK;
     }
@@ -950,27 +965,35 @@ static std::wstring U8ToUni(const std::string& s)
     return out;
 }
 
-// 日志脱敏：绝不把 "password":"..." 的明文写入 cp.log（保留其余字段便于排查）
+// 日志脱敏：绝不把 "password":"..." / "pin":"..." 的明文写入 cp.log（保留其余字段便于排查）
 static std::wstring RedactSensitiveForLog(const std::wstring& s)
 {
     std::wstring out = s;
-    size_t k = out.find(L"\"password\"");
-    if (k == std::wstring::npos) return out;
-    size_t colon = out.find(L':', k + 10);
-    if (colon == std::wstring::npos) return out;
-    size_t q1 = out.find(L'"', colon + 1);
-    if (q1 == std::wstring::npos) return out;
-    size_t i = q1 + 1;
-    bool esc = false;
-    for (; i < out.size(); ++i)
+    const wchar_t* keys[2] = { L"\"password\"", L"\"pin\"" };
+    for (int ki = 0; ki < 2; ++ki)
     {
-        wchar_t c = out[i];
-        if (esc) { esc = false; continue; }
-        if (c == L'\\') { esc = true; continue; }
-        if (c == L'"') break;
+        size_t k = out.find(keys[ki], 0);
+        while (k != std::wstring::npos)
+        {
+            size_t colon = out.find(L':', k + wcslen(keys[ki]));
+            if (colon == std::wstring::npos) break;
+            size_t q1 = out.find(L'"', colon + 1);
+            if (q1 == std::wstring::npos) break;
+            size_t i = q1 + 1;
+            bool esc = false;
+            for (; i < out.size(); ++i)
+            {
+                wchar_t c = out[i];
+                if (esc) { esc = false; continue; }
+                if (c == L'\\') { esc = true; continue; }
+                if (c == L'"') break;
+            }
+            if (i >= out.size()) break;
+            out = out.substr(0, q1 + 1) + L"***" + out.substr(i);
+            k = out.find(keys[ki], i + 3);
+        }
     }
-    if (i >= out.size()) return out;
-    return out.substr(0, q1 + 1) + L"***" + out.substr(i);
+    return out;
 }
 
 // 注意：管道句柄现在是 FILE_FLAG_OVERLAPPED（异步），读线程挂起的 ReadFile 不会再堵住这里的 WriteFile。
@@ -998,6 +1021,543 @@ static void BridgeWriteLine(const std::wstring& line)
     }
     else LogCp(L"Bridge: no host connected, drop %s", RedactSensitiveForLog(line).c_str());
     LeaveCriticalSection(&g_pipeWriteCs);
+}
+
+// ===================== v39 PIN 兼容实验：向隐藏的原生 LogonUI 模拟键入 =====================
+// 路线：自定义界面保持置顶可见并收集 PIN；CP 通知宿主暂停抢焦点并交出前台，然后把
+// 自己进程（LogonUI.exe）的普通窗口设为前台，用 SendInput 注入 PIN 字符 + 回车，让系统
+// 原生 Windows Hello PIN 凭据提供程序完成真正的验证。全程不退出/不露出原生界面。
+struct PinWinEnumCtx { DWORD pid; HWND best; LONG area; };
+
+static BOOL CALLBACK EnumPinTargetWindowsProc(HWND h, LPARAM lp)
+{
+    PinWinEnumCtx* c = (PinWinEnumCtx*)lp;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != c->pid || !IsWindowVisible(h)) return TRUE;
+    wchar_t cls[128] = { 0 };
+    GetClassNameW(h, cls, 127);
+    if (wcscmp(cls, L"PhigrOSInProcCoverWnd") == 0 || wcscmp(cls, L"PhigrOSBridgeWndClass") == 0) return TRUE;
+    RECT rc = {};
+    if (!GetWindowRect(h, &rc)) return TRUE;
+    LONG w = rc.right - rc.left, hh = rc.bottom - rc.top;
+    LONG area = (w > 0 && hh > 0) ? w * hh : 0;
+    LogCp(L"PinInject: cand hwnd=%p cls=%s rect=%ld,%ld %ldx%ld area=%ld", h, cls, rc.left, rc.top, w, hh, area);
+    if (area > c->area)
+    {
+        c->area = area;
+        c->best = h;
+    }
+    return TRUE;
+}
+
+static HWND FindLogonUIWindowForPin()
+{
+    PinWinEnumCtx ctx = {};
+    ctx.pid = GetCurrentProcessId();
+    EnumWindows(EnumPinTargetWindowsProc, (LPARAM)&ctx);
+    return ctx.best;
+}
+
+static void PinSendUnicode(wchar_t ch)
+{
+    INPUT in[2] = {};
+    in[0].type = INPUT_KEYBOARD;
+    in[0].ki.wScan = (WORD)ch;
+    in[0].ki.dwFlags = KEYEVENTF_UNICODE;
+    in[1] = in[0];
+    in[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+    SendInput(2, in, sizeof(INPUT));
+}
+
+static void PinSendVk(WORD vk)
+{
+    INPUT in[2] = {};
+    in[0].type = INPUT_KEYBOARD;
+    in[0].ki.wVk = vk;
+    in[0].ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+    in[1] = in[0];
+    in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, in, sizeof(INPUT));
+}
+
+// 一次 SendInput 批量送入：Ctrl+A 全选 + 8 个 Backspace 清空 + PIN 每个字符的 Unicode down/up。
+// 不再逐字符 Sleep，原生 LogonUI 会按队列顺序处理；Windows Hello PIN 框在最后一位输入后自动提交，
+// 因此默认不附带回车（回车留到 250ms 后仍未触发校验时再补发，兼容需要回车的密码框）。
+static void PinSendClearAndPinBatch(const std::wstring& pin)
+{
+    std::vector<INPUT> v;
+    v.reserve(16 + pin.size() * 2);
+    auto addVk = [&](WORD vk) {
+        INPUT a = {};
+        a.type = INPUT_KEYBOARD;
+        a.ki.wVk = vk;
+        a.ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+        v.push_back(a);
+        a.ki.dwFlags = KEYEVENTF_KEYUP;
+        v.push_back(a);
+    };
+    // Ctrl+A
+    INPUT ctrl = {}; ctrl.type = INPUT_KEYBOARD; ctrl.ki.wVk = VK_CONTROL;
+    v.push_back(ctrl);
+    addVk('A');
+    ctrl.ki.dwFlags = KEYEVENTF_KEYUP;
+    v.push_back(ctrl);
+    for (int i = 0; i < 8; ++i) addVk(VK_BACK);
+    for (wchar_t ch : pin)
+    {
+        INPUT a = {};
+        a.type = INPUT_KEYBOARD;
+        a.ki.wScan = (WORD)ch;
+        a.ki.dwFlags = KEYEVENTF_UNICODE;
+        v.push_back(a);
+        a.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+        v.push_back(a);
+    }
+    if (!v.empty()) SendInput((UINT)v.size(), v.data(), sizeof(INPUT));
+}
+
+static std::wstring WindowClassOf(HWND h)
+{
+    if (!h) return L"(null)";
+    wchar_t cls[128] = { 0 };
+    GetClassNameW(h, cls, 127);
+    return cls;
+}
+
+static const wchar_t* kPinProviderClsid = L"{D6886603-9D2F-4EB2-B667-1971041FA96B}";   // Windows Hello PIN（NGC Credential Provider）
+
+// 把 LogonUI 默认登录提供程序设为 Windows Hello PIN（NGC）。底层 LogonUI 默认选中的凭据必须是 PIN，
+// 我们注入的 PIN 才会进原生 PIN 框；默认若是本 CP 自己的密码框，PIN 会被当密码打包提交（必然失败）。
+// Windows 10/11 对已登录过的用户磁贴读 UserTile\<SID>；同时写根键 LastLoggedOnProvider 和 SessionData\<会话>。
+static void SetLastLogonProviderToPin()
+{
+    const wchar_t* kLogonUi = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI";
+    {
+        HKEY hk = nullptr;
+        LONG r = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kLogonUi, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr);
+        if (r == ERROR_SUCCESS)
+        {
+            LONG r2 = RegSetValueExW(hk, L"LastLoggedOnProvider", 0, REG_SZ,
+                (const BYTE*)kPinProviderClsid, (DWORD)((wcslen(kPinProviderClsid) + 1) * sizeof(wchar_t)));
+            RegCloseKey(hk);
+            LogCp(L"PinProvider: root LastLoggedOnProvider -> NGC r=%ld", r2);
+        }
+        else LogCp(L"PinProvider: open LogonUI failed r=%ld", r);
+    }
+    if (!g_userSidString.empty())
+    {
+        HKEY hk = nullptr;
+        LONG r = RegCreateKeyExW(HKEY_LOCAL_MACHINE, (std::wstring(kLogonUi) + L"\\UserTile").c_str(), 0, nullptr, 0,
+            KEY_SET_VALUE, nullptr, &hk, nullptr);
+        if (r == ERROR_SUCCESS)
+        {
+            LONG r2 = RegSetValueExW(hk, g_userSidString.c_str(), 0, REG_SZ,
+                (const BYTE*)kPinProviderClsid, (DWORD)((wcslen(kPinProviderClsid) + 1) * sizeof(wchar_t)));
+            RegCloseKey(hk);
+            LogCp(L"PinProvider: UserTile[%s] -> NGC r=%ld", g_userSidString.c_str(), r2);
+        }
+        else LogCp(L"PinProvider: open UserTile failed r=%ld", r);
+    }
+    {
+        DWORD sid = 0;
+        ProcessIdToSessionId(GetCurrentProcessId(), &sid);
+        wchar_t sub[64] = { 0 };
+        _snwprintf_s(sub, _TRUNCATE, L"%s\\SessionData\\%lu", kLogonUi, sid);
+        HKEY hk = nullptr;
+        LONG r = RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr);
+        if (r == ERROR_SUCCESS)
+        {
+            LONG r2 = RegSetValueExW(hk, L"LastLoggedOnProvider", 0, REG_SZ,
+                (const BYTE*)kPinProviderClsid, (DWORD)((wcslen(kPinProviderClsid) + 1) * sizeof(wchar_t)));
+            RegCloseKey(hk);
+            LogCp(L"PinProvider: SessionData[%lu] LastLoggedOnProvider -> NGC r=%ld", sid, r2);
+        }
+        else LogCp(L"PinProvider: open SessionData failed r=%ld", r);
+    }
+}
+
+static DWORD WINAPI PinProviderRestoreThread(LPVOID)
+{
+    Sleep(3000);   // 等 LogonUI 完成本次登录并写完它自己的 LastLoggedOnProvider，再改回 NGC 供下次锁屏默认选中 PIN
+    SetLastLogonProviderToPin();
+    return 0;
+}
+
+// 成功登录后（无论密码还是 PIN）延迟把下次默认提供程序恢复成 NGC PIN；仅 login.pinMode=on 时调用
+static void SchedulePinProviderRestore()
+{
+    PhigrConfig cfg = LoadRuntimeConfig();
+    if (cfg.pinMode != L"on") return;
+    HANDLE t = CreateThread(nullptr, 0, PinProviderRestoreThread, nullptr, 0, nullptr);
+    if (t) CloseHandle(t);
+}
+
+// v39 失败通报：原生 LogonUI 的 PIN 输错不会回调本 CP，但会写一条安全日志 4625（登录类型 2、失败帐户=当前用户），
+// 本机实测注入后约 370ms 出现；正确 PIN 不产生 4625。CP 跑在 SYSTEM 的 LogonUI 进程里可直接查 Security 通道。
+// 注意：若系统关闭了“审核登录失败”（部分家庭版/精简系统），查询无结果时仍回退到超时判错。
+static bool EnableSecurityPrivilege()
+{
+    static volatile LONG s_done = 0;
+    if (InterlockedCompareExchange(&s_done, 1, 0) != 0) return true;
+    HANDLE hTok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hTok)) return false;
+    LUID luid = {};
+    bool ok = false;
+    if (LookupPrivilegeValueW(nullptr, SE_SECURITY_NAME, &luid))
+    {
+        TOKEN_PRIVILEGES tp = {};
+        tp.PrivilegeCount = 1;
+        tp.Privileges[0].Luid = luid;
+        tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        ok = AdjustTokenPrivileges(hTok, FALSE, &tp, sizeof(tp), nullptr, nullptr) && GetLastError() == ERROR_SUCCESS;
+    }
+    CloseHandle(hTok);
+    LogCp(L"WrongEvt: enable SeSecurityPrivilege=%d", (int)ok);
+    return ok;
+}
+
+// 本机 Windows SDK 缺 wevtapi.h，这里动态取 wevtapi.dll 的四个导出（避免依赖 SDK 头/导入库）
+typedef HANDLE (WINAPI *PFN_EvtQuery)(HANDLE, LPCWSTR, LPCWSTR, DWORD);
+typedef BOOL   (WINAPI *PFN_EvtNext)(HANDLE, DWORD, HANDLE*, DWORD, DWORD, DWORD*);
+typedef BOOL   (WINAPI *PFN_EvtRender)(HANDLE, HANDLE, DWORD, DWORD, LPVOID, DWORD*, DWORD*);
+typedef BOOL   (WINAPI *PFN_EvtClose)(HANDLE);
+static PFN_EvtQuery  pEvtQuery = nullptr;
+static PFN_EvtNext   pEvtNext = nullptr;
+static PFN_EvtRender pEvtRender = nullptr;
+static PFN_EvtClose  pEvtClose = nullptr;
+static bool LoadEvtApi()
+{
+    static volatile LONG s_state = 0;   // 0=未加载 1=加载中 2=ok -1=失败
+    if (InterlockedCompareExchange(&s_state, 0, 0) == 2) return true;
+    if (InterlockedCompareExchange(&s_state, 0, 0) == -1) return false;
+    if (InterlockedCompareExchange(&s_state, 1, 0) != 0)
+    {
+        for (int i = 0; i < 100 && InterlockedCompareExchange(&s_state, 0, 0) == 1; ++i) Sleep(5);
+        return InterlockedCompareExchange(&s_state, 0, 0) == 2;
+    }
+    HMODULE h = LoadLibraryW(L"wevtapi.dll");
+    bool ok = false;
+    if (h)
+    {
+        pEvtQuery  = (PFN_EvtQuery)GetProcAddress(h, "EvtQuery");
+        pEvtNext   = (PFN_EvtNext)GetProcAddress(h, "EvtNext");
+        pEvtRender = (PFN_EvtRender)GetProcAddress(h, "EvtRender");
+        pEvtClose  = (PFN_EvtClose)GetProcAddress(h, "EvtClose");
+        ok = pEvtQuery && pEvtNext && pEvtRender && pEvtClose;
+    }
+    InterlockedExchange(&s_state, ok ? 2 : -1);
+    return ok;
+}
+static const DWORD kEvtQueryChannelPath = 0x1;
+static const DWORD kEvtQueryReverseDirection = 0x200;
+static const DWORD kEvtRenderEventXml = 1;
+
+static ULONGLONG FileTimeToU64(const FILETIME& ft)
+{
+    return ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+}
+
+// 在 XML 里找 <Data Name='xxx'>value</Data>（' 或 " 都兼容）
+static std::wstring XmlDataValue(const std::wstring& xml, const wchar_t* name)
+{
+    std::wstring key = std::wstring(L"Name='") + name + L"'";
+    size_t p = xml.find(key);
+    if (p == std::wstring::npos)
+    {
+        key = std::wstring(L"Name=\"") + name + L"\"";
+        p = xml.find(key);
+    }
+    if (p == std::wstring::npos) return L"";
+    p = xml.find(L'>', p);
+    if (p == std::wstring::npos) return L"";
+    ++p;
+    size_t e = xml.find(L'<', p);
+    if (e == std::wstring::npos) return L"";
+    return xml.substr(p, e - p);
+}
+
+static bool XmlEventTime(const std::wstring& xml, ULONGLONG& outFt)
+{
+    size_t p = xml.find(L"SystemTime=");
+    if (p == std::wstring::npos) return false;
+    p = xml.find_first_of(L"'\"", p);
+    if (p == std::wstring::npos) return false;
+    const wchar_t* s = xml.c_str() + p + 1;
+    int Y = 0, M = 0, D = 0, h = 0, m = 0, sec = 0;
+    if (swscanf_s(s, L"%4d-%2d-%2dT%2d:%2d:%2d", &Y, &M, &D, &h, &m, &sec) != 6) return false;
+    SYSTEMTIME st = {};
+    st.wYear = (WORD)Y; st.wMonth = (WORD)M; st.wDay = (WORD)D;
+    st.wHour = (WORD)h; st.wMinute = (WORD)m; st.wSecond = (WORD)sec;
+    FILETIME ft = {};
+    if (!SystemTimeToFileTime(&st, &ft)) return false;
+    ULONGLONG out = FileTimeToU64(ft);
+    // 解析小数秒（如 .7581234Z），避免丢掉毫秒后靠 1s 容差误配上一次的事件
+    const wchar_t* dot = s + 19;   // "YYYY-MM-DDThh:mm:ss" 共 19 字符
+    if (*dot == L'.')
+    {
+        ++dot;
+        ULONGLONG frac = 0;
+        int digits = 0;
+        while (digits < 7 && dot[digits] >= L'0' && dot[digits] <= L'9')
+        {
+            frac = frac * 10 + (ULONGLONG)(dot[digits] - L'0');
+            ++digits;
+        }
+        while (digits < 7) { frac *= 10; ++digits; }
+        out += frac;   // 1 个 100ns 单位
+    }
+    outFt = out;
+    return true;
+}
+
+// 事件里的用户匹配：本地用户直接比名字；MSA/微软账户再兼容本地 SAM 名、去域前缀（MicrosoftAccount\email）
+// 以及 4624 里的真实用户 SID（失败事件 4625 的 TargetUserSid 常为 S-1-0-0，按名字匹配）
+static bool EventUserMatches(const std::wstring& xml, const std::wstring& curUser)
+{
+    std::wstring target = XmlDataValue(xml, L"TargetUserName");
+    std::wstring sid = XmlDataValue(xml, L"TargetUserSid");
+    auto eq = [](const std::wstring& a, const std::wstring& b) {
+        return !a.empty() && !b.empty() && _wcsicmp(a.c_str(), b.c_str()) == 0;
+    };
+    auto stripDomain = [](const std::wstring& s) {
+        size_t p = s.find_last_of(L'\\');
+        return p == std::wstring::npos ? s : s.substr(p + 1);
+    };
+    if (curUser.empty() && g_userName.empty() && g_samUserName.empty()) return true;
+    if (eq(target, curUser) || eq(target, g_userName) || eq(target, g_samUserName)) return true;
+    std::wstring t2 = stripDomain(target);
+    if (!t2.empty() &&
+        (eq(t2, stripDomain(curUser)) || eq(t2, stripDomain(g_userName)) ||
+         eq(t2, g_samUserName) || eq(t2, stripDomain(g_qualifiedUserName))))
+        return true;
+    if (!g_userSidString.empty() && eq(sid, g_userSidString)) return true;
+    return false;
+}
+
+static bool SecurityLogHasCredEventSince(ULONGLONG startFt, const std::wstring& user, DWORD eventId)
+{
+    if (!LoadEvtApi()) return false;
+    EnableSecurityPrivilege();
+    wchar_t qs[96] = { 0 };
+    _snwprintf_s(qs, _TRUNCATE, L"*[System[(EventID=%lu)]]", (unsigned long)eventId);
+    HANDLE q = pEvtQuery(nullptr, L"Security", qs,
+                         kEvtQueryChannelPath | kEvtQueryReverseDirection);
+    if (!q) return false;
+    bool found = false;
+    HANDLE evs[16];
+    DWORD got = 0;
+    // 只回看近期最多 64 条 4625，足够覆盖本次注入时刻
+    for (int batch = 0; batch < 4 && !found; ++batch)
+    {
+        if (!pEvtNext(q, 16, evs, 0, 0, &got) || got == 0) break;
+        for (DWORD i = 0; i < got && !found; ++i)
+        {
+            DWORD used = 0, props = 0;
+            pEvtRender(nullptr, evs[i], kEvtRenderEventXml, 0, nullptr, &used, &props);
+            std::wstring xml;
+            if (used > 0)
+            {
+                xml.resize(used / sizeof(wchar_t) + 2);
+                if (pEvtRender(nullptr, evs[i], kEvtRenderEventXml, (DWORD)(xml.size() * sizeof(wchar_t)),
+                               &xml[0], &used, &props))
+                    xml.resize(wcslen(xml.c_str()));
+                else
+                    xml.clear();
+            }
+            ULONGLONG ft = 0;
+            if (!xml.empty() && XmlEventTime(xml, ft))
+            {
+                const ULONGLONG kSlack = 500000ULL;   // 50ms 时钟容差（已解析小数秒，不再用 1s）
+                if (ft + kSlack < startFt) { batch = 99; break; }   // 早于注入时刻：后面的更旧，停
+                if (ft + kSlack >= startFt)
+                {
+                    std::wstring logonType = XmlDataValue(xml, L"LogonType");
+                    if (logonType == L"2" && EventUserMatches(xml, user))
+                        found = true;
+                }
+            }
+        }
+        for (DWORD i = 0; i < got; ++i) pEvtClose(evs[i]);
+        if (got < 16) break;
+    }
+    pEvtClose(q);
+    return found;
+}
+
+static DWORD WINAPI PinInjectThread(LPVOID p)
+{
+    std::wstring pin;
+    if (p)
+    {
+        pin = *(std::wstring*)p;
+        delete (std::wstring*)p;
+    }
+    if (InterlockedCompareExchange(&g_pinInjectBusy, 1, 0) != 0)
+    {
+        LogCp(L"PinInject: busy, ignore duplicate request");
+        return 0;
+    }
+    if (!g_pinHostReadyEvt) g_pinHostReadyEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (g_pinHostReadyEvt) ResetEvent(g_pinHostReadyEvt);
+    if (pin.empty())
+    {
+        LogCp(L"PinInject: empty pin -> VERDICT wrong");
+        BridgeWriteLine(L"VERDICT wrong");
+        InterlockedExchange(&g_pinInjectBusy, 0);
+        return 0;
+    }
+    PhigrConfig cfgTo = LoadRuntimeConfig();
+    // v39 失败判定：收到安全日志 4625（原生明确报错）立刻判错；收不到（审核关闭/事件迟到）才等满兜底超时（默认 10s）。
+    int timeoutMs = cfgTo.pinWrongTimeoutMs;
+    if (timeoutMs < 50) timeoutMs = 50;
+    if (timeoutMs > 30000) timeoutMs = 30000;
+    int iters = (timeoutMs + 24) / 25;
+    if (iters < 2) iters = 2;
+    int enterMs = cfgTo.pinWrongTimeoutMs; if (enterMs < 50) enterMs = 50; if (enterMs > 300) enterMs = 300;
+    int enterAt = ((enterMs + 24) / 25) / 2; if (enterAt < 1) enterAt = 1;
+    // 约一半（≤300ms 内取半，约 150ms）无动静则补发回车兜底；不跟着 10s 超时拖
+    LogCp(L"PinInject: start len=%u (value not logged) wrongTimeout=%dms iters=%d enterAt=%d", (unsigned)pin.size(), timeoutMs, iters, enterAt);
+    BridgeWriteLine(L"PIN_PREPARE");
+    DWORD ack = g_pinHostReadyEvt ? WaitForSingleObject(g_pinHostReadyEvt, 1500) : WAIT_FAILED;
+    LogCp(L"PinInject: host prepare ack=%s", ack == WAIT_OBJECT_0 ? L"ok" : L"timeout");
+    Sleep(20);
+
+    HWND target = FindLogonUIWindowForPin();
+    LogCp(L"PinInject: target hwnd=%p cls=%s", target, WindowClassOf(target).c_str());
+    BOOL fgOk = FALSE;
+    if (target)
+    {
+        BringWindowToTop(target);
+        SetWindowPos(target, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        fgOk = SetForegroundWindow(target);
+        Sleep(60);
+    }
+    HWND fg = GetForegroundWindow();
+    GUITHREADINFO gti = {};
+    gti.cbSize = sizeof(gti);
+    if (fg)
+    {
+        DWORD fgPid = 0;
+        DWORD fgTid = GetWindowThreadProcessId(fg, &fgPid);
+        (void)fgPid;
+        GetGUIThreadInfo(fgTid, &gti);
+    }
+    LogCp(L"PinInject: setfg=%d fg=%p cls=%s focus=%p focusCls=%s targetFg=%d",
+          (int)fgOk, fg, WindowClassOf(fg).c_str(), gti.hwndFocus, WindowClassOf(gti.hwndFocus).c_str(),
+          (target && fg == target) ? 1 : 0);
+
+    if (!target || fg != target)
+    {
+        // 没能把 LogonUI 提到前台 -> 不盲目注入按键（否则可能打进自定义宿主），直接回错误并恢复宿主焦点
+        LogCp(L"PinInject: target not foreground -> abort");
+        BridgeWriteLine(L"VERDICT wrong");
+        if (g_dwProbePid) AllowSetForegroundWindow(g_dwProbePid);
+        BridgeWriteLine(L"PIN_DONE");
+        InterlockedExchange(&g_pinInjectBusy, 0);
+        return 0;
+    }
+
+    // 上一次 PIN 失败后原生 LogonUI 可能停在“PIN incorrect / 确定”确认态：
+    // 先发空格激活可能聚焦的“确定”按钮（若焦点仍在 PIN 框，只会输入一个空格，随后批量清空会删掉）。
+    if (InterlockedCompareExchange(&g_pinLastAttemptFailed, 0, 0) != 0)
+    {
+        PinSendVk(VK_SPACE);
+        Sleep(100);
+        LogCp(L"PinInject: retry after previous failure -> sent dismiss key");
+    }
+
+    // 清空残留 + 整串 PIN 一次性批量 SendInput（约几毫秒，不再逐字符等待）
+    InterlockedExchange(&g_pinUnadviseSeen, 0);
+    InterlockedExchange(&g_pinAwaitingLate, 0);
+    ULONGLONG injectFt = 0;
+    GetSystemTimeAsFileTime((FILETIME*)&injectFt);
+    PinSendClearAndPinBatch(pin);
+    InterlockedExchange64(&g_pinInjectedTick, (LONG64)GetTickCount64());
+    LogCp(L"PinInject: batch sent %u chars (cleared first)", (unsigned)pin.size());
+    LONG seq0 = InterlockedCompareExchange(&g_reportSeq, 0, 0);
+
+    // 等待原生校验结果：
+    //   - 原生 PIN 框在最后一位输入后自动提交，通常 50~150ms 内 UnAdvise(g_pcpe=NULL) 即成功；
+    //   - 若 250ms 后仍无任何动静（底层是需回车的密码框），补发一次回车再继续等；
+    //   - 若 ReportResult 很快回来 → 立刻采用状态；最长 300ms 判错（原生 PIN 错误没有回传信号，靠超时）。
+    //     正确 PIN 本机实测在 batch 送入后约 200~300ms 内触发 UnAdvise；300ms 兼顾快速反馈与慢机成功耗时。
+    bool unlocked = false, reportSeen = false;
+    LONG reportStatus = -1;
+    bool enterSent = false;
+    bool wrongEvt = false;
+    bool successEvt = false;
+    ULONGLONG wrongEvtTick = 0, successEvtTick = 0;
+    std::wstring curUser = g_userName.empty() ? ReadDefaultUserName() : g_userName;
+    for (int i = 0; i < iters; ++i)
+    {
+        Sleep(25);
+        LONG sq = InterlockedCompareExchange(&g_reportSeq, 0, 0);
+        if (sq != seq0)
+        {
+            reportSeen = true;
+            reportStatus = InterlockedCompareExchange(&g_reportStatus, 0, 0);
+            unlocked = (reportStatus == 0);
+            break;
+        }
+        if (InterlockedCompareExchange(&g_pinUnadviseSeen, 0, 0) || !g_pcpe) { unlocked = true; break; }
+        // 成功/失败通报：错误 PIN 写 4625（实测约 +370ms），正确 PIN 写 4624（实测约 +116ms，
+        // 远早于 LogonUI 的 UnAdvise——重启/冷登录时 UnAdvise 会拖到欢迎页结束 10~17s 才来）。
+        if (i >= 3 && (i % 2 == 0))
+        {
+            if (SecurityLogHasCredEventSince(injectFt, curUser, 4624))
+            {
+                unlocked = true;
+                successEvt = true;
+                successEvtTick = GetTickCount64() - g_pinInjectedTick;
+                break;
+            }
+            if (SecurityLogHasCredEventSince(injectFt, curUser, 4625))
+            {
+                wrongEvt = true;
+                wrongEvtTick = GetTickCount64() - g_pinInjectedTick;
+                break;
+            }
+        }
+        if (!enterSent && i >= enterAt)   // 约一半超时时间仍无结果 -> 补回车兜底
+        {
+            PinSendVk(VK_RETURN);
+            enterSent = true;
+            LogCp(L"PinInject: no auto-submit after ~%dms -> sent Enter fallback", (i + 1) * 25);
+        }
+    }
+    if (!unlocked && (InterlockedCompareExchange(&g_pinUnadviseSeen, 0, 0) || !g_pcpe)) unlocked = true;
+    // 到超时时间即将先回 wrong（默认 300ms，可由 login.pinWrongTimeoutMs 调整）：置位“等待迟到成功”，之后若 UnAdvise 才到由 UnAdvise 补发 VERDICT accept
+    if (successEvt) LogCp(L"PinInject: success confirmed by Security 4624 at ~%llums", successEvtTick);
+    if (!unlocked && wrongEvt) { InterlockedExchange(&g_pinAwaitingLate, 0); LogCp(L"PinInject: wrong confirmed by Security 4625 at ~%llums", wrongEvtTick); }
+    else if (!unlocked) InterlockedExchange(&g_pinAwaitingLate, 1);
+    else InterlockedExchange(&g_pinAwaitingLate, 0);
+    LogCp(L"PinInject: result reportSeen=%d status=0x%08X unlocked=%d successEvt=%d wrongEvt=%d pcpe=%p%s",
+          (int)reportSeen, (unsigned)reportStatus, (int)unlocked, (int)successEvt, (int)wrongEvt, g_pcpe,
+          (reportSeen ? L" (handled by our own CP credential field, NOT native PIN tile)" : L""));
+    InterlockedExchange(&g_pinLastAttemptFailed, unlocked ? 0 : 1);
+    if (reportSeen)
+    {
+        // ReportResult 线程已经给宿主发过 VERDICT wrong/accept，这里不再重复发
+        if (unlocked) { InterlockedExchange(&g_lastAcceptTick, (LONG)GetTickCount()); SchedulePinProviderRestore(); }
+    }
+    else if (unlocked)
+    {
+        // 原生 PIN 验证成功但本 CP 没收到 ReportResult：通知页面走 accept 流程（淡出 + 开屏），宿主进入欢迎覆盖模式
+        InterlockedExchange(&g_lastAcceptTick, (LONG)GetTickCount());
+        BridgeWriteLine(L"VERDICT accept");
+        SchedulePinProviderRestore();
+    }
+    else
+    {
+        BridgeWriteLine(L"VERDICT wrong");
+    }
+    // 刚才是 LogonUI 前台、宿主不在前台：借 CP（跑在 LogonUI 进程内）的权限显式允许宿主把自己的窗口设回前台，
+    // 否则重启/注销后的冷登录里宿主 SetForegroundWindow 会被前台锁拒绝，必须鼠标点一下才能重新输入。
+    if (g_dwProbePid) AllowSetForegroundWindow(g_dwProbePid);
+    BridgeWriteLine(L"PIN_DONE");
+    InterlockedExchange(&g_pinInjectBusy, 0);
+    return 0;
 }
 
 static std::wstring JsonGetString(const std::wstring& s, const wchar_t* key)
@@ -1207,8 +1767,14 @@ static void BridgeOnHostLine(const std::wstring& line)
     {
         // 用户在地图页点「返回」：宿主发来后自杀，本次锁屏不再拉起（直到 UnAdvise 复位；下次 Win+L/注销是新 LogonUI 进程）
         InterlockedExchange(&g_exitToNative, 1);
+        InterlockedExchange(&g_pinAwaitingLate, 0);
         UnlockCoverSignal(false);
         LogCp(L"Bridge: BYENATIVE -> exit to native LogonUI (suppress relaunch for this lock session)");
+        return;
+    }
+    if (line == L"PIN_READY")
+    {
+        if (g_pinHostReadyEvt) SetEvent(g_pinHostReadyEvt);
         return;
     }
     if (line.compare(0, 6, L"PHIGR ") != 0) return;
@@ -1223,6 +1789,20 @@ static void BridgeOnHostLine(const std::wstring& line)
         HANDLE vt = CreateThread(nullptr, 0, PreVerifyThread, new std::wstring(pwd), 0, nullptr);
         if (vt) CloseHandle(vt);
         else LogCp(L"Bridge: CreateThread(PreVerifyThread) failed err=%lu", GetLastError());
+    }
+    else if (type == L"pin")
+    {
+        std::wstring pin = JsonGetString(json, L"pin");
+        PhigrConfig cfg = LoadRuntimeConfig();
+        if (cfg.pinMode != L"on")
+        {
+            LogCp(L"Bridge: pin message ignored (login.pinMode=off)");
+            BridgeWriteLine(L"VERDICT wrong");
+            return;
+        }
+        HANDLE pt = CreateThread(nullptr, 0, PinInjectThread, new std::wstring(pin), 0, nullptr);
+        if (pt) CloseHandle(pt);
+        else LogCp(L"Bridge: CreateThread(PinInjectThread) failed err=%lu", GetLastError());
     }
     else if (type == L"event")
     {
@@ -1542,6 +2122,33 @@ public:
         DWORD la = (DWORD)InterlockedCompareExchange(&g_lastAcceptTick, 0, 0);
         bool accepted = la != 0;
         LogCp(L"Provider::UnAdvise (accepted=%d, keep probe alive=%d)", (int)accepted, accepted ? 0 : 1);
+        // v39 PIN：原生 Windows Hello PIN 校验成功后 LogonUI 会立刻调用 UnAdvise 并马上切桌面。
+        // 此时页面还没收到 VERDICT accept，1s 渐隐/开屏会来不及显示（表现为回桌面动画不完整）。
+        //  失败已按 300ms 先回给页面，但原生校验可能 300ms 左右才完成：
+        //  若 PinInject 线程还没结束，置 g_pinUnadviseSeen 让它在收尾前改判 accept；
+        //  若它已结束并回了 wrong，则由 UnAdvise 线程直接补发 VERDICT accept + PIN_DONE（页面 hostAccept 会清掉错误态并播正确流程）。
+        if (!accepted && g_pcpe && !g_exitToNative && InterlockedCompareExchange(&g_pinAwaitingLate, 0, 0))
+        {
+            LONG64 t = InterlockedCompareExchange64(&g_pinInjectedTick, 0, 0);
+            // 重启/注销后的首次登录要解 TPM/NGC，实测原生校验可拖到 5~17s 才 UnAdvise，迟到成功窗口放宽到 60s
+            if (t && (GetTickCount64() - (ULONGLONG)t) < 60000)
+            {
+                if (InterlockedCompareExchange(&g_pinInjectBusy, 0, 0) == 0)
+                {
+                    InterlockedExchange(&g_pinAwaitingLate, 0);
+                    InterlockedExchange(&g_pinLastAttemptFailed, 0);
+                    LogCp(L"UnAdvise: late PIN success after early wrong -> send accept");
+                    BridgeWriteLine(L"VERDICT accept");
+                    if (g_dwProbePid) AllowSetForegroundWindow(g_dwProbePid);
+                    BridgeWriteLine(L"PIN_DONE");
+                }
+                else
+                {
+                    InterlockedExchange(&g_pinUnadviseSeen, 1);
+                    LogCp(L"UnAdvise: PIN success while PinInject still waiting -> signal accept");
+                }
+            }
+        }
         g_pcpe = nullptr; g_adviseCtx = 0;
         _pcpe = nullptr;
         InterlockedExchange(&g_exitToNative, 0);   // 本次锁屏会话结束：下次锁屏/注销恢复自定义界面
@@ -1581,8 +2188,14 @@ public:
     IFACEMETHODIMP GetCredentialCount(DWORD* pdwCount, DWORD* pdwDefault, BOOL* pbAutoLogonWithDefault)
     {
         *pdwCount = 1;
-        *pdwDefault = 0;
+        // v39 PIN 实验：pinMode=on 时不把本 CP 声明为默认凭据，否则 LogonUI 会一直选中
+        // 本 CP 的密码框，模拟键入的 PIN 会被当作密码提交（必然失败）。声明 NO_DEFAULT 后由
+        // LogonUI 按 UserTile\<SID>（已写 NGC PIN）去选原生 PIN 磁贴。
+        PhigrConfig cfg = LoadRuntimeConfig();
+        bool pinSim = (cfg.pinMode == L"on");
+        *pdwDefault = pinSim ? (DWORD)-1 : 0;
         *pbAutoLogonWithDefault = FALSE; // 绝不自动登录
+        LogCp(L"GetCredentialCount pinMode=%s default=%ld", cfg.pinMode.c_str(), (long)*pdwDefault);
         return S_OK;
     }
     IFACEMETHODIMP GetCredentialAt(DWORD dwIndex, ICredentialProviderCredential** ppcpc)

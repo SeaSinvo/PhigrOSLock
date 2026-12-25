@@ -9,7 +9,7 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 > 本项目不修改 Windows 原生登录界面的文件或界面内容，也不替换系统自带的 LogonUI；自定义界面以独立全屏置顶窗口的形式覆盖在原生登录界面之上。登录验证仍由 Windows 原生凭据流程完成。
 > 本项目与 Phigros 官方及南京鸽游网络有限公司无关。游戏图片、字体及相关素材资源的版权归南京鸽游网络有限公司所有，请勿用于商业用途。
 
-> **系统兼容性说明：** 已在 Windows 10 和 Windows 11 上完成密码登录测试；Windows 11 的本地账户与微软账户（MSA）密码登录已支持（微软账户通过对应的本地 SAM 账户离线预校验后完成登录）。暂不支持 PIN 登录，其他 Windows 版本尚未验证，请谨慎使用。
+> **系统兼容性说明（v39_beta）：** 已在 Windows 10 和 Windows 11 上完成密码登录测试；Windows 11 的本地账户与微软账户（MSA）密码登录已支持（微软账户通过对应的本地 SAM 账户离线预校验后完成登录）。PIN 登录为实验性功能（`config.ini` 中 `login.pinMode=on` 开启，默认关闭），遇到系统 PIN 锁定可按 Esc 退回原生登录界面解锁；其他 Windows 版本尚未验证，请谨慎使用。
 
 > **运行库说明：** 安装包已内置 `vcruntime140.dll`、`vcruntime140_1.dll`、`msvcp140.dll`（VC++ 2015–2022 x64 运行库），随 `cef` 目录应用本地部署，新系统无需额外安装 VC++ 运行库。
 
@@ -31,7 +31,7 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 
 * 关闭旧版本相关进程；
 
-* 部署登录界面所需文件；
+* 检查同目录下的程序文件（`cef\`、`merged_ui\`、`cp_probe\`）是否完整；
 
 * 注册 Windows 凭据提供程序；
 
@@ -41,9 +41,9 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 
 * 检查安装是否完整。
 
-`uninstall.bat` 会停止相关服务、移除凭据提供程序与保护服务、恢复 Windows 默认锁屏 / 登录设置，并清理安装目录中的程序文件。
+`uninstall.bat` 会停止相关服务、移除凭据提供程序与保护服务、恢复 Windows 默认锁屏 / 登录设置，并清理 `C:\ProgramData\PhigrOSCP` 下的运行日志与缓存；不会删除安装目录里的程序文件，如需彻底清理请手动删除整个文件夹。
 
-如果自定义界面无法使用，可以点击界面左上角的返回按钮，或按 `Esc` / `F12` / `Alt+F4` 退回原生登录界面（需要使用 PIN 登录时也请这样退回原生界面）。
+如果自定义界面无法使用，可以点击界面左上角的返回按钮，或按 `Esc` / `F12` / `Alt+F4` 退回原生登录界面。`v39_beta` 起 PIN 登录作为实验功能受支持（`login.pinMode=on`）；若在 PIN 模式下连续输错被系统暂时锁定，请按 `Esc` 退回原生登录界面解锁。
 
 ## 配置文件
 
@@ -53,6 +53,7 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 
 * 启动与接管：`ui.enabled`、`ui.openMode`、`cover.enabled`、`cover.timeoutMs`
 * 登录与头像：`login.allowedUsers`、`login.defaultUser`、`login.avatarSource`、`login.avatarPath`、`login.hidePassword`（输入密码时是否用 `*` 隐藏，默认 `true`，设为 `false` 显示明文）
+* PIN 实验模式：`login.pinMode`（`off` 默认使用原密码校验；`on` 把输入交给后台原生 LogonUI 模拟键入 PIN）、`login.pinWrongTimeoutMs`（失败/成功通知缺失时的兜底等待，默认 10000）
 * 鼠标视差：`ui.parallax.enabled`、`ui.parallax.mapDepth`、`ui.parallax.password.bg / grid / title / side`
 * 音频：`audio.enabled`、`audio.bgmEnabled`、`audio.bgmVolume`、`audio.sfxVolume`、`audio.passwordLowpassHz`
 * 性能与日志：`performance.fps`（默认 30，支持自定义正整数）、`debug.logLevel`、`debug.logKeepDays`
@@ -65,7 +66,7 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 
 
 
-* **凭据提供程序（Credential Provider）**：由 LogonUI 加载，负责在 Windows 登录流程中启动自定义界面、转发密码输入、接收校验结果，并在展示期间覆盖原生界面。
+* **凭据提供程序（Credential Provider）**：由 LogonUI 加载，负责在 Windows 登录流程中启动自定义界面、转发密码输入、接收校验结果，并在展示期间覆盖原生界面；PIN 实验模式下由它把页面输入模拟键入到后台原生 LogonUI 的 PIN 输入框，并通过安全日志 4624/4625 判断成功或失败。
 
 * **CEF 宿主（phigr\_ui.exe）**：全屏无边框窗口，通过 Chromium Embedded Framework 加载 `merged_ui/index.html`，并与凭据提供程序通过命名管道通信。
 
@@ -210,19 +211,18 @@ call native\cover\build_cover.bat
 | 黑幕守护服务 | `native\guard\build\phigr_guard.exe`                             |
 | 兜底遮挡窗口 | `native\cover\build\phigr_cover.exe`                             |
 
-制作安装包时，需要将上述产物与 CEF 运行时文件、`merged_ui\` 一起放入 `payload\` 对应目录：
-
-
+安装包不再使用 `payload\`：把 `installer\` 里的 `install.bat`、`uninstall.bat`、`config.ini`、`使用说明.txt` 和下面这些程序文件夹直接放在同一级目录即可，`install.bat`/`uninstall.bat` 只读写注册表、服务和登录设置，不复制也不删除程序文件（卸载会额外清理 `C:\ProgramData\PhigrOSCP` 的日志与缓存）：
 
 ```
-payload/
+PhigrOSLock_Install/
+├─ install.bat / uninstall.bat / config.ini / 使用说明.txt
 ├─ cef/                         # phigr_ui.exe、phigr_guard.exe、phigr_cover.exe、CEF 运行时
 │                               # 以及 vcruntime140.dll / vcruntime140_1.dll / msvcp140.dll
 ├─ cp_probe/                    # PhigrOSCredentialProvider.dll、probe.on
 └─ merged_ui/                   # index.html 与 assets/
 ```
 
-安装脚本 `installer/install.bat` 会以自身所在目录为安装根目录进行部署。打包时请把 `installer/config.ini` 放在与 `install.bat` 同级目录；安装后运行时直接读取这个位置的 `config.ini`，不会复制到 ProgramData。
+`install.bat` 以自身所在目录为安装根 `InstallDir` 写入注册表，并据此注册凭据提供程序、服务路径和 `config.ini` 读取位置；`uninstall.bat` 只移除注册表项、服务和登录保护设置，并清理 `C:\ProgramData\PhigrOSCP`，程序文件保留，需彻底清理时手动删除整个文件夹。
 
 ### 重新打包页面资源
 
@@ -238,7 +238,7 @@ python tools\pack_bgm.py
 
 > 页面通过
 > `file://`
-> 直接打开，WebGL 贴图与背景音乐已打包为 data URI 形式，因此不依赖本地服务器。
+> 直接打开，WebGL 贴图（WebP）与背景音乐（Ogg Opus）已打包为 data URI 形式，因此不依赖本地服务器。
 
 ## 适配与二次开发
 

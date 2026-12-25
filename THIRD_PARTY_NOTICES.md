@@ -10,9 +10,9 @@
 
 其版权归 **南京鸽游网络有限公司** 所有，包括但不限于：
 
-- 游戏贴图与界面素材（如背景、六边形边框、密码界面贴图等）
-- 字体文件（如 `SourceHanSansCN_SairaCondensed_Medium.ttf`）
-- 游戏音效与背景音乐（如 `bgm_ambient_loop.wav`、`correct_password.wav`、`wrong_password.wav`、`open_password.wav`、`Tap3.wav` 等）
+- 游戏贴图与界面素材（如背景、六边形边框、密码界面贴图等，部分已转为 WebP 格式）
+- 字体文件（如 `SourceHanSansCN_SairaCondensed_Medium.woff2`，由原字体子集化/转换而来）
+- 游戏音效与背景音乐（如 `bgm_ambient_loop.ogg`、`correct_password.ogg`、`wrong_password.ogg`、`open_password.ogg`、`Tap3.ogg` 等，由原 WAV 转码为 Ogg Opus）
 - 其他从游戏资源中提取或衍生的素材
 
 这些资源仅用于个人学习、研究与界面复原展示，**不得用于商业用途**。本项目为非官方粉丝项目，与南京鸽游网络有限公司无关，也未获得其官方认可或授权。如相关权利人认为本项目使用了不应公开的资源，请联系删除。

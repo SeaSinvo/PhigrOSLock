@@ -30,6 +30,8 @@ struct PhigrConfig
     std::wstring avatarSource = L"windows";  // windows | custom | placeholder
     std::wstring avatarPath;
     bool hidePassword = true;                // 输入密码时是否用 * 隐藏（默认开，false = 明文）
+    std::wstring pinMode = L"off";           // off | on（v39 实验：on = 自定义界面收集 PIN，向隐藏的原生 LogonUI 模拟键入；旧值 simulate 仍兼容并归一为 on）
+    int  pinWrongTimeoutMs = 10000;          // PIN 模式错误判定兜底等待（毫秒，默认 10000）：收到 4625 失败通知立刻判错，收不到才等满该时间
 
     // 视差
     bool parallaxEnabled = true;
@@ -158,6 +160,12 @@ struct PhigrConfig
         }
         c.avatarPath = get(L"login.avatarpath", L"");
         c.hidePassword = ParseBool(get(L"login.hidepassword", L"true"), true);
+        {
+            std::wstring v = get(L"login.pinmode", L"off");
+            for (size_t i = 0; i < v.size(); ++i) v[i] = (wchar_t)towlower(v[i]);
+            c.pinMode = (v == L"on" || v == L"simulate") ? L"on" : L"off";
+        }
+        c.pinWrongTimeoutMs = Clamp(ParseInt(get(L"login.pinwrongtimeoutms", L"10000"), 10000), 50, 30000);
 
         c.parallaxEnabled = ParseBool(get(L"ui.parallax.enabled", L"true"), true);
         c.mapDepth = Clamp(ParseInt(get(L"ui.parallax.mapdepth", L"28"), 28), 0, 300);

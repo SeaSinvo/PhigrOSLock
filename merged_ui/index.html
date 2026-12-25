@@ -103,7 +103,7 @@
 
     @font-face{
         font-family:'CustomFont';
-        src:url('assets/SourceHanSansCN_SairaCondensed_Medium.ttf') format('truetype');
+        src:url('assets/SourceHanSansCN_SairaCondensed_Medium.woff2') format('woff2');
     }
     *{ margin:0; padding:0; box-sizing:border-box; }
     html,body{
@@ -173,19 +173,19 @@
     }
     #field .fieldL{
         left:0; width:67px;
-        background-image:url('assets/Field.png');
+        background-image:url('assets/Field.webp');
         background-size:134px 118px;
         background-position:left top;
     }
     #field .fieldR{
         right:0; width:67px;
-        background-image:url('assets/Field.png');
+        background-image:url('assets/Field.webp');
         background-size:134px 118px;
         background-position:right top;
     }
     #field .fieldM{
         left:67px; right:67px;
-        background-image:url('assets/FieldMid.png');
+        background-image:url('assets/FieldMid.webp');
         background-size:100% 118px;
     }
     #fieldInput{
@@ -383,9 +383,9 @@
 <div id="RPCNS_root">
   <div id="RPCNS_stage">
     <div id="RPCNS_launch">
-      <img id="RPCNS_sideL" src="assets/splash/SaturnOSLaunchSide.png" alt="">
-      <img id="RPCNS_sideR" src="assets/splash/SaturnOSLaunchSide.png" alt="">
-      <div id="RPCNS_logo"><img id="RPCNS_logoImg" src="assets/splash/SaturnOSLaunchCenter.png" alt="SATURN Virtual OS"></div>
+      <img id="RPCNS_sideL" src="assets/splash/SaturnOSLaunchSide.webp" alt="">
+      <img id="RPCNS_sideR" src="assets/splash/SaturnOSLaunchSide.webp" alt="">
+      <div id="RPCNS_logo"><img id="RPCNS_logoImg" src="assets/splash/SaturnOSLaunchCenter.webp" alt="SATURN Virtual OS"></div>
       <div id="RPCNS_powered">Powered by PhigrOS</div>
       <div id="RPCNS_anim">
         <div class="rpcns-para" style="left:0"></div>
@@ -423,13 +423,13 @@
         <div id="detailsBlur" class="abs"></div>
         <div id="detailsTri" class="abs">
             <div id="detailsTriBox" class="abs">
-                <img id="detailsTriImg" class="abs" src="assets/details_tri_mask.png" alt="">
+                <img id="detailsTriImg" class="abs" src="assets/details_tri_mask.webp" alt="">
             </div>
         </div>
         <!-- InputPasswordBG：单独一层放在黑色三角之上、黑色网格之下（用户确认的层序） -->
-        <div id="bgUnderGrid" class="abs"><img id="bgUnderGridImg" src="assets/InputPasswordBG.png" alt=""></div>
+        <div id="bgUnderGrid" class="abs"><img id="bgUnderGridImg" src="assets/InputPasswordBG.webp" alt=""></div>
         <div id="detailsGrid" class="abs">
-            <img id="detailsGridImg" class="abs" src="assets/details_tri_grid.png" alt="">
+            <img id="detailsGridImg" class="abs" src="assets/details_tri_grid.webp" alt="">
         </div>
         <!-- 红色叠加层：黑色三角/网格之上、Access 标题与输入面板之下（BlueOverlayUI 的 Red 层） -->
         <div id="redOverlay" class="abs"></div>
@@ -439,7 +439,7 @@
 
         <!-- BG: 2048x576（保留在原位以便需改层序时对照；当前按游戏内观察把绿色网格放在它上面，
              所以 BG 不在这里绘制，而是放到 detailsGrid 之下、detailsTri 之上：见 #bgUnderGrid） -->
-        <!-- <div id="bg" class="abs"><img src="assets/InputPasswordBG.png" alt=""></div> -->
+        <!-- <div id="bg" class="abs"><img src="assets/InputPasswordBG.webp" alt=""></div> -->
 
         <!-- RedBG -->
         <div id="redbg" class="abs"></div>
@@ -447,18 +447,18 @@
         <!-- Header -->
         <div id="header" class="abs cg">
             <div id="titleWrap" class="abs">
-                <img id="titleImg" class="abs" src="assets/InputPasswordTitle.png" alt="ACCESS DENIED">
+                <img id="titleImg" class="abs" src="assets/InputPasswordTitle.webp" alt="ACCESS DENIED">
                 <div id="subtitle" class="abs">访问被拒绝 需要通行密钥来继续</div>
             </div>
             <div id="side" class="abs">
-                <img id="sideL" class="abs" src="assets/InputPasswordSide.png" alt="">
-                <img id="sideR" class="abs" src="assets/InputPasswordSide.png" alt="">
+                <img id="sideL" class="abs" src="assets/InputPasswordSide.webp" alt="">
+                <img id="sideR" class="abs" src="assets/InputPasswordSide.webp" alt="">
             </div>
         </div>
 
         <!-- Input row: HorizontalLayoutGroup (LLine / Field / RLine) -->
         <div id="inputRow" class="abs cg">
-            <img id="lineL" class="abs" src="assets/Line.png" alt="">
+            <img id="lineL" class="abs" src="assets/Line.webp" alt="">
             <div id="field" class="abs">
                 <div class="fieldL"></div><div class="fieldM"></div><div class="fieldR"></div>
 
@@ -467,20 +467,20 @@
                 </div>
 
                 <button id="submit" class="abs" type="button" aria-label="Submit">
-                    <img src="assets/InputPasswordSubmit.png" alt="">
+                    <img src="assets/InputPasswordSubmit.webp" alt="">
                 </button>
             </div>
-            <img id="lineR" class="abs" src="assets/Line.png" alt="">
+            <img id="lineR" class="abs" src="assets/Line.webp" alt="">
         </div>
 
     </div>
   </div>
 </div>
 
-<audio id="audioOpen" src="assets/open_password.wav" preload="auto"></audio>
-<audio id="audioWrong" src="assets/wrong_password.wav" preload="auto"></audio>
-<audio id="audioCorrect" src="assets/correct_password.wav" preload="auto"></audio>
-<audio id="audioTap" src="assets/Tap3.wav" preload="auto"></audio>
+<audio id="audioOpen" src="assets/open_password.ogg" preload="auto"></audio>
+<audio id="audioWrong" src="assets/wrong_password.ogg" preload="auto"></audio>
+<audio id="audioCorrect" src="assets/correct_password.ogg" preload="auto"></audio>
+<audio id="audioTap" src="assets/Tap3.ogg" preload="auto"></audio>
 
 
 <!-- 贴图由 assets/resources.js 提供（tools/pack_assets.py 从 assets/ 打包成 data URI，双击 file:// 即可运行） -->
@@ -522,7 +522,8 @@
         bgmVolume: num('bgmv', 0.55, 0, 1),
         sfxVolume: num('sfxv', 1.0, 0, 1),
         passwordLowpassHz: num('lp', 520, 50, 20000),
-        hidePassword: flg('hidepw', true)
+        hidePassword: flg('hidepw', true),
+        pinMode: flg('pinmode', false)
     };
     console.log('[Config] ' + JSON.stringify(window.PHIGR_CFG));
 })();
@@ -1284,7 +1285,7 @@
     function boot(){
         var bootStartTs = performance.now();
         if (!ASSETS.bg || !ASSETS.back){
-            fail('缺少 assets/resources.js 或其中资源不完整。\n请在 chapter9_bg 目录执行：python tools/pack_assets.py');
+            fail('缺少 assets/resources.js 或其中资源不完整。\n请在 merged_ui 目录执行：python tools/pack_assets.py');
             return;
         }
         Promise.all([
@@ -1389,7 +1390,7 @@
     var FREEZE_OPEN_T = (function(){ var m = /[?&]t=([-0-9.]+)/.exec(Q); return m ? parseFloat(m[1]) : null; })();
     var FORCE_WRONG_T = (function(){ var m = /[?&]wrongT=([-0-9.]+)/.exec(Q); return m ? parseFloat(m[1]) : null; })();
     var OPTICS_TEST = (function(){ var m = /[?&]opticsTest=([-0-9.]+)/.exec(Q); return m ? parseFloat(m[1]) : null; })();
-    var PLACEHOLDER_DEFAULT = 'PASSCODE...';
+    var PLACEHOLDER_DEFAULT = 'PASSCODE...';   /* PIN 模式也沿用原占位符，不单独显示 PIN */
     var PLACEHOLDER_WRONG = 'TRY AGAIN';
     var WRONG_DELAY = 0.1;          // OnWrongPassword: 先播错误音，再 SimpleDelay(0.1s) 执行 b__4
     var PLACEHOLDER_RESET_DELAY = 2.0; // b__4 用 SimpleDelay(2.0s) 调 b__5 恢复 "PASSCODE..."
@@ -1455,6 +1456,8 @@
         exit: document.getElementById('audioTap')       // 退出按钮 Tap3.wav
     };
     var audioBlocked = false, pendingOpenSound = false;
+    /* 正确音效播完通知宿主（PHIGR_MSG sfx-done），宿主据此在音效结束后再退出，避免切桌面截断声音 */
+    if (audio.correct) audio.correct.addEventListener('ended', function(){ if (window.PhigrHost) console.log('PHIGR_MSG ' + JSON.stringify({ type: 'sfx-done' })); });
 
     function playSfx(a, kind){
         if (!window.PHIGR_CFG.audioEnabled) return;
@@ -2161,6 +2164,12 @@
 
     function submit(){
         var val = pwGetValue();
+        /* v39 PIN 兼容实验：login.pinMode=simulate 时把输入交给 CP，由 CP 驱动后台原生 LogonUI 接收模拟按键 */
+        if (window.PhigrHost && window.PHIGR_CFG && window.PHIGR_CFG.pinMode && window.PhigrHost.submitPin){
+            console.log('[Event] pin-submit');
+            window.PhigrHost.submitPin(val);
+            return;
+        }
         /* 锁屏宿主（phigr_ui.exe）：密码交给 Credential Provider 做真实 Windows 校验，结果由 __phigrVerdict 回来 */
         if (window.PhigrHost && window.PhigrHost.submit){
             console.log('[Event] submit');
