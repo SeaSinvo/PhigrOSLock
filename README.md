@@ -13,6 +13,8 @@ PhigrOSLock 是一个非官方粉丝项目，使用AI工具尝试将 Phigros 第
 
 > **运行库说明：** 安装包已内置 `vcruntime140.dll`、`vcruntime140_1.dll`、`msvcp140.dll`（VC++ 2015–2022 x64 运行库），随 `cef` 目录应用本地部署，新系统无需额外安装 VC++ 运行库。
 
+> **安全更新说明（v39_beta）：** 早期 v39_beta 测试构建存在凭据明文写入 `C:\ProgramData\PhigrOSCP\cef.log` 的问题（CEF 的 `CONSOLE` 日志未经过宿主脱敏）。当前版本已禁用 CEF 文件日志（`LOGSEVERITY_DISABLE`、空 `log_file`），不再把新的密码 / PIN 写入 `cef.log`；旧版本遗留的 `cef.log` 不做强制删除，由 `debug.logKeepDays`（默认 7 天）自动清理。若曾在共享电脑上使用早期版本，建议升级后手动删除该文件，并修改 PIN / 密码。
+
 ## 安装与卸载
 
 
